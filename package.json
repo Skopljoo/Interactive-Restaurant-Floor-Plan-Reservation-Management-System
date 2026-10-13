@@ -1,0 +1,38 @@
+{
+  "name": "restolayout-floor-management",
+  "version": "1.0.0",
+  "type": "module",
+  "description": "Interactive Restaurant Floor Plan & Real-time QR Reservation Management System",
+  "scripts": {
+    "dev": "vite",
+    "build": "vite build",
+    "preview": "vite preview",
+    "test": "node test-runner.ts"
+  },
+  "keywords": [
+    "restaurant",
+    "floorplan",
+    "canvas",
+    "realtime",
+    "supabase",
+    "websockets",
+    "qr-code"
+  ],
+  "author": "RestoLayout Architecture Team",
+  "license": "MIT",
+  "dependencies": {
+    "lucide-react": "^1.56.0",
+    "react": "^19.3.0",
+    "react-dom": "^19.3.0",
+    "zustand": "^5.0.15"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.3.3",
+    "@types/react": "^19.3.0",
+    "@types/react-dom": "^19.3.0",
+    "@vitejs/plugin-react": "^6.1.2",
+    "tailwindcss": "^4.3.3",
+    "typescript": "^7.0.2",
+    "vite": "^8.3.4"
+  }
+}
