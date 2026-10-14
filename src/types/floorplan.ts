@@ -7,7 +7,7 @@ export type UserRole = 'SUPERADMIN' | 'MANAGER' | 'WAITER' | 'HOST';
 
 export type TableStatus = 'FREE' | 'RESERVED' | 'OCCUPIED' | 'BILL_PENDING' | 'PAID';
 
-export type TableShape = 'round' | 'square' | 'rect' | 'booth' | 'custom';
+export type TableShape = 'round' | 'square' | 'rect' | 'booth' | 'bar_stool' | 'custom';
 
 export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
@@ -19,7 +19,30 @@ export type StaticElementType =
   | 'stairs' 
   | 'pillar' 
   | 'plant' 
-  | 'entrance';
+  | 'entrance'
+  | 'door'
+  | 'window';
+
+export interface TextAnnotation {
+  id: string;
+  x: number;
+  y: number;
+  text: string;
+  fontSize: number;
+  rotation?: number;
+}
+
+export interface LiveActivityEvent {
+  id: string;
+  tableId: string;
+  tableNumber: string;
+  type: 'ORDER_PLACED' | 'BILL_REQUESTED' | 'WAITER_CALLED' | 'STATUS_CHANGED';
+  title: string;
+  description: string;
+  amount?: number;
+  timestamp: string;
+  status: 'PENDING' | 'RESOLVED';
+}
 
 export interface Point2D {
   x: number;
@@ -96,6 +119,7 @@ export interface LayoutCanvasData {
   staticElements: StaticElement[];
   zones: ZoneArea[];
   tables?: CanvasTable[];
+  annotations?: TextAnnotation[];
 }
 
 export interface Restaurant {
@@ -189,4 +213,43 @@ export interface VerifiedGuestSession {
     capacity: number;
     status: TableStatus;
   };
+}
+
+// AutoCAD Professional Floor Plan Editor Types
+export type CadToolState = 
+  | 'IDLE_SELECT' 
+  | 'DRAWING_WALL_ACTIVE' 
+  | 'PLACING_TABLE' 
+  | 'PLACING_ELEMENT' 
+  | 'PANNING';
+
+export interface CadLayer {
+  id: string;
+  name: string;
+  color: string;
+  locked: boolean;
+  visible: boolean;
+}
+
+export interface CommandLogEntry {
+  id: string;
+  text: string;
+  type?: 'info' | 'command' | 'prompt' | 'error';
+  timestamp?: string;
+}
+
+export interface CadViewportToggles {
+  grid: boolean;
+  snap: boolean;
+  ortho: boolean;
+  osnap: boolean;
+  polar: boolean;
+  dynamicInput: boolean;
+}
+
+export interface CadHistorySnapshot {
+  tables: CanvasTable[];
+  walls: WallSegment[];
+  staticElements: StaticElement[];
+  annotations: TextAnnotation[];
 }
