@@ -1,8 +1,8 @@
 /**
  * Zustand Real-Time State Store for Floor Plan & Table Management
- * Supports full Floor Builder Canvas Editor (Owner mode) & Live Real-time Status Sync (Staff mode)
- * Includes Venue Onboarding, Black & White Architectural Draft Theme, Wall & Table Editing,
- * Text Annotations, Snapping Windows/Doors, Fullscreen CAD Mode, and Live Activity Stream.
+ * Professional Restaurant Layout Builder & Live Operations System
+ * Supports Multi-Room Tabs, Parametric Editing, Annotations & Dimensions,
+ * Real-time Order Tracking, and Complete JSON Import/Export.
  */
 
 import { create } from 'zustand';
@@ -18,26 +18,29 @@ import {
   StaticElementType,
   TableShape,
   TextAnnotation,
+  DimensionLine,
+  StickyNote,
+  FloorRoom,
   LiveActivityEvent,
-  CadToolState,
-  CadLayer,
+  StudioToolState,
+  StudioLayer,
   CommandLogEntry,
-  CadViewportToggles,
-  CadHistorySnapshot,
+  StudioViewportToggles,
+  LayoutHistorySnapshot,
 } from '../types/floorplan';
 import { TableOrder } from '../types/menu';
 import { MOCK_LAYOUT_STANDARD, MOCK_TABLES, MOCK_TABLE_STATES, MOCK_RESTAURANT } from '../data/mock-floorplan';
 
-// AutoCAD Layers Default Configuration
-export const DEFAULT_CAD_LAYERS: CadLayer[] = [
+// Architectural Layers Default Configuration
+export const DEFAULT_CAD_LAYERS: StudioLayer[] = [
   { id: 'walls', name: '0 - Zidovi & Pregrade', color: '#ffffff', locked: false, visible: true },
-  { id: 'tables', name: 'Stolovi & Stolice', color: '#38bdf8', locked: false, visible: true },
+  { id: 'tables', name: 'Stolovi & Namještaj', color: '#38bdf8', locked: false, visible: true },
   { id: 'vip', name: 'VIP & Lounge Zona', color: '#f59e0b', locked: false, visible: true },
   { id: 'installations', name: 'Instalacije (POS & Bar)', color: '#a855f7', locked: false, visible: true },
-  { id: 'service', name: 'Servisni Prolazi', color: '#10b981', locked: false, visible: true },
+  { id: 'annotations', name: 'Oznake & Dimenzije', color: '#10b981', locked: false, visible: true },
 ];
 
-export const DEFAULT_CAD_TOGGLES: CadViewportToggles = {
+export const DEFAULT_CAD_TOGGLES: StudioViewportToggles = {
   grid: true,
   snap: true,
   ortho: false,
@@ -47,9 +50,9 @@ export const DEFAULT_CAD_TOGGLES: CadViewportToggles = {
 };
 
 export const DEFAULT_COMMAND_LOGS: CommandLogEntry[] = [
-  { id: 'cmd-1', text: 'AutoCAD Restaurant Architect v2026 initialized.', type: 'info' },
-  { id: 'cmd-2', text: 'Drawing "Glavna Sala*" loaded. Workspace: Restaurant Layout.', type: 'info' },
-  { id: 'cmd-3', text: 'Command: Type a command or select a tool from Ribbon.', type: 'prompt' },
+  { id: 'cmd-1', text: 'Plan Editor Studio v2.4 initialized.', type: 'info' },
+  { id: 'cmd-2', text: 'Prostorija "Glavna sala" učitana. Workspace: Layout Builder.', type: 'info' },
+  { id: 'cmd-3', text: 'Spreman: Izaberite alat ili prevucite element na platno.', type: 'prompt' },
 ];
 
 // Color Palette for Table States
@@ -103,8 +106,8 @@ export const TABLE_STATUS_COLORS: Record<TableStatus, {
   },
 };
 
-export type EditorTool = 'select' | 'add_table' | 'draw_wall' | 'add_element' | 'add_text';
-export type BlueprintTheme = 'black-white' | 'blueprint' | 'cad-dark';
+export type EditorTool = 'select' | 'add_table' | 'draw_wall' | 'add_element' | 'add_text' | 'add_dimension';
+export type BlueprintTheme = 'cad-dark' | 'black-white' | 'blueprint';
 export type SidebarTab = 'tables' | 'inspector' | 'add' | 'live_feed';
 
 interface FloorPlanState {
@@ -118,21 +121,37 @@ interface FloorPlanState {
   tableStates: Record<string, TableLiveState>;
   activeOrders: Record<string, TableOrder[]>;
   annotations: TextAnnotation[];
+  dimensions: DimensionLine[];
+  stickyNotes: StickyNote[];
   activityEvents: LiveActivityEvent[];
   selectedTableId: string | null;
   selectedWallId: string | null;
   selectedElementId: string | null;
   selectedAnnotationId: string | null;
+  selectedDimensionId: string | null;
+  selectedStickyNoteId: string | null;
   zoomLevel: number;
   panOffset: { x: number; y: number };
-  isEditorMode: boolean; // false = Live Monitor (Staff), true = Floor Builder (Owner)
-  isFullscreenCAD: boolean; // Fullscreen CAD AutoCAD-like viewport
+  isEditorMode: boolean; // false = Live Operations (Staff), true = Layout Builder (Owner)
+  isFullscreenCAD: boolean;
   activeEditorTool: EditorTool;
   activeFilterStatus: TableStatus | 'ALL';
   blueprintTheme: BlueprintTheme;
   isOnboardingOpen: boolean;
   sidebarActiveTab: SidebarTab;
   clipboardTable: CanvasTable | null;
+
+  // Multi-Room & Tab System
+  rooms: FloorRoom[];
+  activeRoomId: string;
+  drawingTabs: string[];
+  activeDrawingTab: string;
+  addRoom: (name: string) => void;
+  switchRoom: (roomId: string) => void;
+  deleteRoom: (roomId: string) => void;
+  renameRoom: (roomId: string, newName: string) => void;
+  setActiveDrawingTab: (tab: string) => void;
+  addDrawingTab: (title: string) => void;
 
   // Template to spawn when user clicks on canvas in 'add_table' mode
   pendingTableShape: TableShape;
@@ -158,10 +177,14 @@ interface FloorPlanState {
   setSelectedWall: (wallId: string | null) => void;
   setSelectedElement: (elementId: string | null) => void;
   setSelectedAnnotation: (id: string | null) => void;
+  setSelectedDimension: (id: string | null) => void;
+  setSelectedStickyNote: (id: string | null) => void;
 
   setZoomLevel: (zoom: number) => void;
   setPanOffset: (offset: { x: number; y: number }) => void;
   setEditorMode: (enabled: boolean) => void;
+  activateLiveMode: () => void;
+  activateEditorMode: () => void;
   setActiveEditorTool: (tool: EditorTool) => void;
   setStatusFilter: (status: TableStatus | 'ALL') => void;
   setPendingTableTemplate: (shape: TableShape, capacity: number, rotation?: number) => void;
@@ -176,34 +199,40 @@ interface FloorPlanState {
     syncCallback?: (state: TableLiveState) => Promise<void>
   ) => Promise<void>;
   addOrderForTable: (tableId: string, order: TableOrder) => void;
+  addOrderItemQuick: (tableId: string, name: string, price: number, category: string) => void;
+  settleTableBill: (tableId: string) => void;
   updateOrderStatus: (tableId: string, orderId: string, status: 'RECEIVED' | 'PREPARING' | 'SERVED') => void;
 
-  // Live Activity Events (Orders, Bills, Waiter Calls)
+  // Live Activity Events
   addActivityEvent: (event: Omit<LiveActivityEvent, 'id' | 'timestamp' | 'status'>) => void;
   resolveActivityEvent: (eventId: string) => void;
   clearActivityEvents: () => void;
 
-  // Owner Table Operations (Add, Move, Rotate, Resize, Shape, Duplicate, Delete)
+  // Owner Table Operations
   addNewTable: (x: number, y: number, customShape?: TableShape, customCapacity?: number, customRotation?: number) => string;
   updateTablePosition: (tableId: string, x: number, y: number) => void;
   updateTableRotation: (tableId: string, deltaAngle: number) => void;
   setTableExactRotation: (tableId: string, angle: number) => void;
   updateTableDimensions: (tableId: string, width: number, height: number) => void;
+  updateTableCapacity: (tableId: string, capacity: number) => void;
+  updateTableRadius: (tableId: string, radius: number) => void;
   updateTableShape: (tableId: string, shape: TableShape) => void;
   updateTableDetails: (tableId: string, updates: Partial<CanvasTable>) => void;
+  toggleTableLock: (tableId: string) => void;
   duplicateTable: (tableId: string) => string | null;
   copySelectedTable: () => void;
   pasteTable: (targetPosition?: { x: number; y: number }) => string | null;
   deleteTable: (tableId: string) => void;
 
-  // Wall Operations (Draw, Edit endpoints, Details, Delete)
-  addNewWall: (start: Point2D, end: Point2D) => void;
+  // Wall Operations
+  addNewWall: (start: Point2D, end: Point2D, isPartition?: boolean) => void;
   updateWallEndpoints: (wallId: string, start: Point2D, end: Point2D) => void;
+  updateWallThickness: (wallId: string, thickness: number) => void;
   updateWallDetails: (wallId: string, updates: Partial<WallSegment>) => void;
   deleteWall: (wallId: string) => void;
 
-  // Static Elements (Bar, POS, Restrooms, Doors, Windows)
-  addNewStaticElement: (type: StaticElementType, label: string, x?: number, y?: number) => void;
+  // Static Elements
+  addNewStaticElement: (type: StaticElementType, label: string, x?: number, y?: number, width?: number, height?: number) => void;
   updateStaticElementPosition: (elementId: string, x: number, y: number) => void;
   updateStaticElementDimensions: (elementId: string, width: number, height: number) => void;
   updateStaticElementRotation: (elementId: string, deltaAngle: number) => void;
@@ -211,44 +240,50 @@ interface FloorPlanState {
   updateStaticElementDetails: (elementId: string, updates: Partial<StaticElement>) => void;
   deleteStaticElement: (elementId: string) => void;
 
-  // Text Annotations
-  addNewAnnotation: (x: number, y: number, text?: string) => string;
+  // Annotations, Dimensions & Sticky Notes
+  addNewAnnotation: (x: number, y: number, text?: string, fontSize?: number) => string;
   updateAnnotation: (id: string, updates: Partial<TextAnnotation>) => void;
   deleteAnnotation: (id: string) => void;
 
-  // Layout Management
+  addNewDimension: (start: Point2D, end: Point2D, valueCm: number, label?: string) => string;
+  updateDimension: (id: string, updates: Partial<DimensionLine>) => void;
+  deleteDimension: (id: string) => void;
+
+  addNewStickyNote: (x: number, y: number, text: string, color?: StickyNote['color']) => string;
+  updateStickyNote: (id: string, updates: Partial<StickyNote>) => void;
+  deleteStickyNote: (id: string) => void;
+
+  // Layout Management & Import / Export
   clearEntireCanvas: () => void;
   resetToDefaultLayout: () => void;
+  exportLayoutToJson: () => string;
+  importLayoutFromJson: (jsonStr: string) => boolean;
+  saveToLocalStorage: (name?: string) => void;
+  loadFromLocalStorage: (name?: string) => boolean;
 
-  // AutoCAD State Machine & Navigation
-  cadToolState: CadToolState;
-  setCadToolState: (state: CadToolState) => void;
+  // Studio State Machine & Navigation
+  cadToolState: StudioToolState;
+  setCadToolState: (state: StudioToolState) => void;
   abortActiveTool: () => void;
 
-  // CAD Layers
-  cadLayers: CadLayer[];
+  // Studio Layers
+  cadLayers: StudioLayer[];
   activeCadLayerId: string;
   setActiveCadLayerId: (id: string) => void;
   toggleLayerLock: (id: string) => void;
   toggleLayerVisibility: (id: string) => void;
 
-  // CAD Toggles & Scale
-  cadToggles: CadViewportToggles;
-  toggleCadSetting: (key: keyof CadViewportToggles) => void;
+  // Studio Toggles & Scale
+  cadToggles: StudioViewportToggles;
+  toggleCadSetting: (key: keyof StudioViewportToggles) => void;
   cadScale: string;
   setCadScale: (scale: string) => void;
 
-  // AutoCAD Ribbon & Workspaces
+  // Ribbon & Workspaces
   activeRibbonTab: string;
   setActiveRibbonTab: (tab: string) => void;
   cadWorkspace: 'Restaurant Layout' | 'Service View' | 'Architectural CAD';
   setCadWorkspace: (ws: 'Restaurant Layout' | 'Service View' | 'Architectural CAD') => void;
-
-  // Drawing Tabs
-  drawingTabs: string[];
-  activeDrawingTab: string;
-  setActiveDrawingTab: (tab: string) => void;
-  addDrawingTab: (title: string) => void;
 
   // Command Window
   commandHistory: CommandLogEntry[];
@@ -257,1448 +292,1554 @@ interface FloorPlanState {
   executeCadCommand: (cmdString: string) => void;
 
   // Undo / Redo
-  undoStack: CadHistorySnapshot[];
-  redoStack: CadHistorySnapshot[];
+  undoStack: LayoutHistorySnapshot[];
+  redoStack: LayoutHistorySnapshot[];
   saveHistorySnapshot: () => void;
   undo: () => void;
   redo: () => void;
 }
 
-export const useFloorPlanStore = create<FloorPlanState>((set, get) => ({
-  restaurantId: null,
-  venueName: MOCK_RESTAURANT.name,
-  venueType: 'Restoran & Lounge',
-  currency: 'KM',
-  activeFloor: null,
-  activeLayout: null,
-  tables: [],
-  tableStates: {},
-  activeOrders: {},
-  annotations: [
-    { id: 'ann-1', x: 200, y: 350, text: 'GLAVNA SALA', fontSize: 13, rotation: 0 },
-    { id: 'ann-2', x: 1050, y: 150, text: 'LJETNA TERASA', fontSize: 13, rotation: 0 },
-  ],
-  activityEvents: [
-    {
-      id: 'act-1',
-      tableId: 'tbl-2',
-      tableNumber: 'T-02',
-      type: 'ORDER_PLACED',
-      title: 'Nova Narudžba',
-      description: '2x Sarajevski Ćevapi, 1x Točeno Pivo',
-      amount: 34.0,
-      timestamp: 'Prije 3 min',
-      status: 'PENDING',
+// Initial mock room setup
+const createInitialRooms = (): FloorRoom[] => [
+  {
+    id: 'room-main',
+    name: 'Glavna sala',
+    canvasWidth: 1400,
+    canvasHeight: 850,
+    walls: [...MOCK_LAYOUT_STANDARD.canvasData.walls],
+    doors: [...MOCK_LAYOUT_STANDARD.canvasData.doors],
+    staticElements: [...MOCK_LAYOUT_STANDARD.canvasData.staticElements],
+    zones: [...MOCK_LAYOUT_STANDARD.canvasData.zones],
+    tables: [...MOCK_TABLES],
+    annotations: [
+      { id: 'ann-1', x: 200, y: 350, text: 'GLAVNA SALA', fontSize: 13, rotation: 0 },
+      { id: 'ann-2', x: 1050, y: 150, text: 'ZONA BAR', fontSize: 13, rotation: 0 },
+    ],
+    dimensions: [
+      { id: 'dim-1', start: { x: 50, y: 30 }, end: { x: 910, y: 30 }, valueCm: 860, label: 'Širina Sale: 8.60 m' },
+    ],
+    stickyNotes: [
+      { id: 'sn-1', x: 440, y: 190, width: 140, height: 70, text: 'Rezervisano za event u subotu 20h', color: 'yellow' },
+    ],
+    tableStates: { ...MOCK_TABLE_STATES },
+  },
+  {
+    id: 'room-terrace',
+    name: 'Ljetna terasa',
+    canvasWidth: 1400,
+    canvasHeight: 850,
+    walls: [
+      { id: 'wt-1', start: { x: 60, y: 60 }, end: { x: 1340, y: 60 }, thickness: 12 },
+      { id: 'wt-2', start: { x: 1340, y: 60 }, end: { x: 1340, y: 780 }, thickness: 12 },
+      { id: 'wt-3', start: { x: 1340, y: 780 }, end: { x: 60, y: 780 }, thickness: 12 },
+      { id: 'wt-4', start: { x: 60, y: 780 }, end: { x: 60, y: 60 }, thickness: 12 },
+    ],
+    doors: [
+      { id: 'dt-1', x: 700, y: 780, width: 120, rotation: 0, swingDirection: 'sliding' },
+    ],
+    staticElements: [
+      { id: 'elem-bar-ter', type: 'bar_straight', x: 100, y: 100, width: 320, height: 90, rotation: 0, label: 'Vanjski Koktel Šank' },
+      { id: 'elem-plant-1', type: 'plant_planter', x: 500, y: 100, width: 80, height: 80, rotation: 0, label: 'Palma' },
+      { id: 'elem-plant-2', type: 'plant_planter', x: 1200, y: 100, width: 80, height: 80, rotation: 0, label: 'Palma' },
+    ],
+    zones: [],
+    tables: [
+      { id: 'tbl-t1', tableNumber: 'TER-01', capacity: 4, shape: 'round', x: 140, y: 280, width: 90, height: 90, rotation: 0 },
+      { id: 'tbl-t2', tableNumber: 'TER-02', capacity: 4, shape: 'round', x: 280, y: 280, width: 90, height: 90, rotation: 0 },
+      { id: 'tbl-t3', tableNumber: 'TER-03', capacity: 4, shape: 'round', x: 420, y: 280, width: 90, height: 90, rotation: 0 },
+      { id: 'tbl-t4', tableNumber: 'TER-04', capacity: 6, shape: 'rect', x: 600, y: 270, width: 130, height: 80, rotation: 0 },
+      { id: 'tbl-t5', tableNumber: 'TER-05', capacity: 6, shape: 'rect', x: 800, y: 270, width: 130, height: 80, rotation: 0 },
+    ],
+    annotations: [
+      { id: 'ann-t1', x: 140, y: 240, text: 'LJETNA TERASA - POGLED NA PARK', fontSize: 14, rotation: 0 },
+    ],
+    dimensions: [
+      { id: 'dim-t1', start: { x: 60, y: 40 }, end: { x: 1340, y: 40 }, valueCm: 1280, label: 'Ukupna Dužina Terase: 12.8 m' },
+    ],
+    stickyNotes: [],
+    tableStates: {
+      'tbl-t1': { tableId: 'tbl-t1', restaurantId: 'rest-001', status: 'FREE', guestCount: 0, lastStatusChange: new Date().toISOString() },
+      'tbl-t2': { tableId: 'tbl-t2', restaurantId: 'rest-001', status: 'OCCUPIED', guestCount: 3, totalAmountPending: 48.5, lastStatusChange: new Date().toISOString() },
+      'tbl-t3': { tableId: 'tbl-t3', restaurantId: 'rest-001', status: 'RESERVED', guestCount: 4, lastStatusChange: new Date().toISOString() },
+      'tbl-t4': { tableId: 'tbl-t4', restaurantId: 'rest-001', status: 'FREE', guestCount: 0, lastStatusChange: new Date().toISOString() },
+      'tbl-t5': { tableId: 'tbl-t5', restaurantId: 'rest-001', status: 'BILL_PENDING', guestCount: 5, totalAmountPending: 112.0, lastStatusChange: new Date().toISOString() },
     },
-    {
-      id: 'act-2',
-      tableId: 'tbl-6',
-      tableNumber: 'B-01',
-      type: 'BILL_REQUESTED',
-      title: 'Zahtjev za Račun',
-      description: 'Gost želi platiti gotovinom',
-      amount: 42.0,
-      timestamp: 'Prije 5 min',
-      status: 'PENDING',
+  },
+  {
+    id: 'room-vip',
+    name: 'VIP Salon',
+    canvasWidth: 1400,
+    canvasHeight: 850,
+    walls: [
+      { id: 'wv-1', start: { x: 100, y: 100 }, end: { x: 1300, y: 100 }, thickness: 14 },
+      { id: 'wv-2', start: { x: 1300, y: 100 }, end: { x: 1300, y: 740 }, thickness: 14 },
+      { id: 'wv-3', start: { x: 1300, y: 740 }, end: { x: 100, y: 740 }, thickness: 14 },
+      { id: 'wv-4', start: { x: 100, y: 740 }, end: { x: 100, y: 100 }, thickness: 14 },
+    ],
+    doors: [
+      { id: 'dv-1', x: 700, y: 740, width: 100, rotation: 0, swingDirection: 'double' },
+    ],
+    staticElements: [
+      { id: 'elem-vip-bar', type: 'bar_corner', x: 150, y: 150, width: 280, height: 160, rotation: 0, label: 'VIP Lounge Bar' },
+      { id: 'elem-billiard', type: 'billiard_table', x: 800, y: 200, width: 220, height: 120, rotation: 0, label: 'Bilijar Sto' },
+      { id: 'elem-tv', type: 'tv_display', x: 650, y: 105, width: 120, height: 20, rotation: 0, label: 'OLED 85" Display' },
+    ],
+    zones: [],
+    tables: [
+      { id: 'tbl-v1', tableNumber: 'VIP-01', capacity: 8, shape: 'booth', x: 200, y: 440, width: 160, height: 110, rotation: 0 },
+      { id: 'tbl-v2', tableNumber: 'VIP-02', capacity: 10, shape: 'round', x: 520, y: 430, width: 140, height: 140, rotation: 0 },
+      { id: 'tbl-v3', tableNumber: 'VIP-03', capacity: 6, shape: 'rect', x: 860, y: 440, width: 140, height: 90, rotation: 0 },
+    ],
+    annotations: [
+      { id: 'ann-v1', x: 200, y: 390, text: 'EKSKLUZIVNI VIP SALON & CLUB', fontSize: 15, rotation: 0 },
+    ],
+    dimensions: [],
+    stickyNotes: [
+      { id: 'sn-v1', x: 520, y: 340, width: 160, height: 70, text: 'Zatvorena degustacija vina od 21h', color: 'pink' },
+    ],
+    tableStates: {
+      'tbl-v1': { tableId: 'tbl-v1', restaurantId: 'rest-001', status: 'OCCUPIED', guestCount: 6, totalAmountPending: 240.0, lastStatusChange: new Date().toISOString() },
+      'tbl-v2': { tableId: 'tbl-v2', restaurantId: 'rest-001', status: 'RESERVED', guestCount: 8, lastStatusChange: new Date().toISOString() },
+      'tbl-v3': { tableId: 'tbl-v3', restaurantId: 'rest-001', status: 'FREE', guestCount: 0, lastStatusChange: new Date().toISOString() },
     },
-  ],
-  selectedTableId: null,
-  selectedWallId: null,
-  selectedElementId: null,
-  selectedAnnotationId: null,
-  zoomLevel: 1,
-  panOffset: { x: 0, y: 0 },
-  isEditorMode: false,
-  isFullscreenCAD: false,
-  activeEditorTool: 'select',
-  activeFilterStatus: 'ALL',
-  blueprintTheme: 'black-white', // Default: Authentic Black & White CAD architectural plot
-  isOnboardingOpen: false,
-  sidebarActiveTab: 'tables',
-  clipboardTable: null,
-  pendingTableShape: 'rect',
-  pendingTableCapacity: 4,
-  pendingTableRotation: 0,
+  },
+];
 
-  // AutoCAD State Defaults
-  cadToolState: 'IDLE_SELECT',
-  cadLayers: DEFAULT_CAD_LAYERS,
-  activeCadLayerId: 'walls',
-  cadToggles: DEFAULT_CAD_TOGGLES,
-  cadScale: '1:50',
-  activeRibbonTab: 'Home',
-  cadWorkspace: 'Restaurant Layout',
-  drawingTabs: ['Start', 'Glavna Sala*', 'Ljetna Terasa'],
-  activeDrawingTab: 'Glavna Sala*',
-  commandHistory: DEFAULT_COMMAND_LOGS,
-  lastExecutedCommand: 'POLYLINE',
-  undoStack: [],
-  redoStack: [],
+export const useFloorPlanStore = create<FloorPlanState>((set, get) => {
+  const initialRooms = createInitialRooms();
+  const activeRoom = initialRooms[0];
 
-  initializeFloor: (restaurantId, floor, layout, tables, initialStates) => {
-    const savedCustomKey = `restolayout_saved_${floor.id}`;
-    let loadedTables = tables;
-    let loadedLayout = layout;
-    let loadedVenueName = MOCK_RESTAURANT.name;
-    let loadedVenueType = 'Restoran & Lounge';
-    let loadedCurrency = 'KM';
-    let loadedOrders: Record<string, TableOrder[]> = {};
-    let loadedAnnotations = get().annotations;
+  return {
+    restaurantId: null,
+    venueName: MOCK_RESTAURANT.name,
+    venueType: 'Restoran & Lounge',
+    currency: 'KM',
+    activeFloor: null,
+    activeLayout: MOCK_LAYOUT_STANDARD,
+    tables: activeRoom.tables,
+    tableStates: activeRoom.tableStates,
+    activeOrders: {},
+    annotations: activeRoom.annotations,
+    dimensions: activeRoom.dimensions,
+    stickyNotes: activeRoom.stickyNotes,
+    activityEvents: [
+      {
+        id: 'act-1',
+        tableId: 'tbl-2',
+        tableNumber: 'T-02',
+        type: 'ORDER_PLACED',
+        title: 'Nova Narudžba',
+        description: '2x Teleći medaljoni, 1x Vranac Pro Corde',
+        amount: 62.0,
+        timestamp: 'Prije 2 min',
+        status: 'PENDING',
+      },
+      {
+        id: 'act-2',
+        tableId: 'tbl-5',
+        tableNumber: 'T-05',
+        type: 'BILL_REQUESTED',
+        title: 'Zahtjev za Račun',
+        description: 'Sto T-05 traži kartično plaćanje',
+        amount: 148.5,
+        timestamp: 'Prije 4 min',
+        status: 'PENDING',
+      },
+    ],
+    selectedTableId: null,
+    selectedWallId: null,
+    selectedElementId: null,
+    selectedAnnotationId: null,
+    selectedDimensionId: null,
+    selectedStickyNoteId: null,
+    zoomLevel: 1,
+    panOffset: { x: 0, y: 0 },
+    isEditorMode: true, // Default to Layout Builder Editor mode
+    isFullscreenCAD: false,
+    activeEditorTool: 'select',
+    activeFilterStatus: 'ALL',
+    blueprintTheme: 'blueprint', // Default theme: Blueprint
+    isOnboardingOpen: false,
+    sidebarActiveTab: 'tables',
+    clipboardTable: null,
+    pendingTableShape: 'rect',
+    pendingTableCapacity: 4,
+    pendingTableRotation: 0,
 
-    if (typeof window !== 'undefined') {
-      try {
-        const venueRaw = localStorage.getItem('restolayout_venue_info');
-        if (venueRaw) {
-          const parsedVenue = JSON.parse(venueRaw);
-          if (parsedVenue.name) loadedVenueName = parsedVenue.name;
-          if (parsedVenue.type) loadedVenueType = parsedVenue.type;
-          if (parsedVenue.currency) loadedCurrency = parsedVenue.currency;
-        }
+    // Multi-Room State
+    rooms: initialRooms,
+    activeRoomId: activeRoom.id,
+    drawingTabs: initialRooms.map((r) => r.name),
+    activeDrawingTab: activeRoom.name,
 
-        const ordersRaw = localStorage.getItem('restolayout_orders');
-        if (ordersRaw) {
-          loadedOrders = JSON.parse(ordersRaw);
-        }
+    // Studio Defaults
+    cadToolState: 'IDLE_SELECT',
+    cadLayers: DEFAULT_CAD_LAYERS,
+    activeCadLayerId: 'walls',
+    cadToggles: DEFAULT_CAD_TOGGLES,
+    cadScale: '1:50',
+    activeRibbonTab: 'Home',
+    cadWorkspace: 'Restaurant Layout',
+    commandHistory: DEFAULT_COMMAND_LOGS,
+    lastExecutedCommand: 'LAYOUT_READY',
+    undoStack: [],
+    redoStack: [],
 
-        const annRaw = localStorage.getItem('restolayout_annotations');
-        if (annRaw) {
-          loadedAnnotations = JSON.parse(annRaw);
-        }
-
-        const savedRaw = localStorage.getItem(savedCustomKey);
-        if (savedRaw) {
-          const parsed = JSON.parse(savedRaw);
-          if (parsed.tables && Array.isArray(parsed.tables)) {
-            loadedTables = parsed.tables;
-          }
-          if (parsed.layout) {
-            loadedLayout = parsed.layout;
-          }
-        }
-      } catch (e) {
-        console.warn('Could not read from localStorage', e);
-      }
-    }
-
-    const initialStatesMap: Record<string, TableLiveState> = {};
-    initialStates.forEach((state) => {
-      initialStatesMap[state.tableId] = state;
-    });
-
-    loadedTables.forEach((t) => {
-      if (!initialStatesMap[t.id]) {
-        initialStatesMap[t.id] = {
-          tableId: t.id,
-          restaurantId,
-          status: 'FREE',
-          guestCount: 0,
-          lastStatusChange: new Date().toISOString(),
+    // Multi-Room Management
+    addRoom: (name: string) => {
+      const state = get();
+      // 1. Save current active room state
+      const currentRoomIndex = state.rooms.findIndex((r) => r.id === state.activeRoomId);
+      const updatedRooms = [...state.rooms];
+      if (currentRoomIndex !== -1 && state.activeLayout) {
+        updatedRooms[currentRoomIndex] = {
+          ...updatedRooms[currentRoomIndex],
+          walls: state.activeLayout.canvasData.walls || [],
+          doors: state.activeLayout.canvasData.doors || [],
+          staticElements: state.activeLayout.canvasData.staticElements || [],
+          zones: state.activeLayout.canvasData.zones || [],
+          tables: state.tables,
+          annotations: state.annotations,
+          dimensions: state.dimensions,
+          stickyNotes: state.stickyNotes,
+          tableStates: state.tableStates,
         };
       }
-    });
 
-    set({
-      restaurantId,
-      venueName: loadedVenueName,
-      venueType: loadedVenueType,
-      currency: loadedCurrency,
-      activeFloor: floor,
-      activeLayout: loadedLayout,
-      tables: loadedTables,
-      tableStates: initialStatesMap,
-      activeOrders: loadedOrders,
-      annotations: loadedAnnotations,
-    });
-  },
-
-  setVenueInfo: (name, type, currency) => {
-    set({ venueName: name, venueType: type, currency });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_venue_info', JSON.stringify({ name, type, currency }));
-    }
-  },
-
-  setIsOnboardingOpen: (open) => set({ isOnboardingOpen: open }),
-  setIsFullscreenCAD: (enabled) => set({ isFullscreenCAD: enabled }),
-
-  setupNewVenue: (name, type, currency, startFromScratch) => {
-    const state = get();
-    state.setVenueInfo(name, type, currency);
-
-    if (startFromScratch) {
-      state.clearEntireCanvas();
-      set({
-        isEditorMode: true,
-        activeEditorTool: 'select',
-        isOnboardingOpen: false,
-        sidebarActiveTab: 'add',
-      });
-    } else {
-      state.resetToDefaultLayout();
-      set({
-        isEditorMode: false,
-        isOnboardingOpen: false,
-      });
-    }
-  },
-
-  setBlueprintTheme: (theme) => set({ blueprintTheme: theme }),
-  setSidebarActiveTab: (tab) => set({ sidebarActiveTab: tab }),
-
-  setSelectedTable: (tableId) => {
-    set({
-      selectedTableId: tableId,
-      selectedWallId: null,
-      selectedElementId: null,
-      selectedAnnotationId: null,
-      sidebarActiveTab: tableId ? 'inspector' : get().sidebarActiveTab,
-    });
-  },
-
-  setSelectedWall: (wallId) => {
-    set({
-      selectedWallId: wallId,
-      selectedTableId: null,
-      selectedElementId: null,
-      selectedAnnotationId: null,
-      sidebarActiveTab: wallId ? 'inspector' : get().sidebarActiveTab,
-    });
-  },
-
-  setSelectedElement: (elementId) => {
-    set({
-      selectedElementId: elementId,
-      selectedTableId: null,
-      selectedWallId: null,
-      selectedAnnotationId: null,
-      sidebarActiveTab: elementId ? 'inspector' : get().sidebarActiveTab,
-    });
-  },
-
-  setSelectedAnnotation: (id) => {
-    set({
-      selectedAnnotationId: id,
-      selectedTableId: null,
-      selectedWallId: null,
-      selectedElementId: null,
-      sidebarActiveTab: id ? 'inspector' : get().sidebarActiveTab,
-    });
-  },
-
-  setZoomLevel: (zoom) => set({ zoomLevel: Math.max(0.3, Math.min(2.5, zoom)) }),
-  setPanOffset: (offset) => set({ panOffset: offset }),
-  setEditorMode: (enabled) => set({ isEditorMode: enabled }),
-  setActiveEditorTool: (tool) => set({ activeEditorTool: tool }),
-  setStatusFilter: (status) => set({ activeFilterStatus: status }),
-  setPendingTableTemplate: (shape, capacity, rotation) =>
-    set({
-      pendingTableShape: shape,
-      pendingTableCapacity: capacity,
-      ...(rotation !== undefined ? { pendingTableRotation: rotation } : {}),
-    }),
-  setPendingTableRotation: (rotation) => set({ pendingTableRotation: rotation }),
-
-  onRemoteStateReceived: (updatedState) => {
-    set((state) => ({
-      tableStates: {
-        ...state.tableStates,
-        [updatedState.tableId]: updatedState,
-      },
-    }));
-  },
-
-  updateTableStatusOptimistic: async (tableId, newStatus, metadata, syncCallback) => {
-    const state = get();
-    const previousState = state.tableStates[tableId];
-
-    const nextState: TableLiveState = {
-      ...(previousState || {
-        tableId,
-        restaurantId: state.restaurantId || '',
-        guestCount: 0,
-        lastStatusChange: new Date().toISOString(),
-      }),
-      ...metadata,
-      status: newStatus,
-      lastStatusChange: new Date().toISOString(),
-    };
-
-    set((s) => ({
-      tableStates: {
-        ...s.tableStates,
-        [tableId]: nextState,
-      },
-    }));
-
-    if (syncCallback) {
-      try {
-        await syncCallback(nextState);
-      } catch (err) {
-        console.error('Failed to sync table status to backend, rolling back state', err);
-        if (previousState) {
-          set((s) => ({
-            tableStates: {
-              ...s.tableStates,
-              [tableId]: previousState,
-            },
-          }));
-        }
-        throw err;
-      }
-    }
-  },
-
-  addOrderForTable: (tableId, order) => {
-    const state = get();
-    const currentOrders = state.activeOrders[tableId] || [];
-    const updatedOrders = [...currentOrders, order];
-
-    const currentTableState = state.tableStates[tableId];
-    const previousTotal = currentTableState?.totalAmountPending || 0;
-    const newTotal = previousTotal + order.totalAmount;
-
-    const nextTableState: TableLiveState = {
-      ...(currentTableState || {
-        tableId,
-        restaurantId: state.restaurantId || '',
-        lastStatusChange: new Date().toISOString(),
-      }),
-      status: 'OCCUPIED',
-      guestCount: currentTableState?.guestCount && currentTableState.guestCount > 0 ? currentTableState.guestCount : 2,
-      totalAmountPending: newTotal,
-      posTicketId: `ORD-${Date.now().toString().slice(-4)}`,
-      lastStatusChange: new Date().toISOString(),
-    };
-
-    const nextOrdersMap = {
-      ...state.activeOrders,
-      [tableId]: updatedOrders,
-    };
-
-    // Add Live Activity Event
-    const newEvent: LiveActivityEvent = {
-      id: `act-${Date.now().toString(36)}`,
-      tableId,
-      tableNumber: order.tableNumber,
-      type: 'ORDER_PLACED',
-      title: 'Nova Narudžba',
-      description: order.items.map((i) => `${i.quantity}x ${i.item.name}`).join(', '),
-      amount: order.totalAmount,
-      timestamp: 'Upravo',
-      status: 'PENDING',
-    };
-
-    set({
-      activeOrders: nextOrdersMap,
-      tableStates: {
-        ...state.tableStates,
-        [tableId]: nextTableState,
-      },
-      activityEvents: [newEvent, ...state.activityEvents],
-    });
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_orders', JSON.stringify(nextOrdersMap));
-    }
-  },
-
-  updateOrderStatus: (tableId, orderId, status) => {
-    const state = get();
-    const orders = state.activeOrders[tableId] || [];
-    const updated = orders.map((o) => (o.id === orderId ? { ...o, status } : o));
-    const nextOrdersMap = { ...state.activeOrders, [tableId]: updated };
-
-    set({ activeOrders: nextOrdersMap });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_orders', JSON.stringify(nextOrdersMap));
-    }
-  },
-
-  addActivityEvent: (event) => {
-    const newEvent: LiveActivityEvent = {
-      ...event,
-      id: `act-${Date.now().toString(36)}`,
-      timestamp: 'Upravo',
-      status: 'PENDING',
-    };
-    set((s) => ({ activityEvents: [newEvent, ...s.activityEvents] }));
-  },
-
-  resolveActivityEvent: (eventId) => {
-    set((s) => ({
-      activityEvents: s.activityEvents.map((e) =>
-        e.id === eventId ? { ...e, status: 'RESOLVED' } : e
-      ),
-    }));
-  },
-
-  clearActivityEvents: () => set({ activityEvents: [] }),
-
-  // Owner: Add new Table
-  addNewTable: (x, y, customShape, customCapacity, customRotation) => {
-    const state = get();
-    const shape = customShape || state.pendingTableShape;
-    const capacity = customCapacity || state.pendingTableCapacity;
-    const rotation = customRotation !== undefined ? customRotation : state.pendingTableRotation || 0;
-
-    const newId = `tbl-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
-    const nextTableIndex = state.tables.length + 1;
-    const tableNumber = `T-${nextTableIndex < 10 ? '0' + nextTableIndex : nextTableIndex}`;
-
-    let width = 80;
-    let height = 80;
-    if (shape === 'round') {
-      width = capacity >= 6 ? 120 : 90;
-      height = width;
-    } else if (shape === 'rect') {
-      width = capacity >= 6 ? 130 : 100;
-      height = 80;
-    } else if (shape === 'booth') {
-      width = 120;
-      height = 80;
-    } else if (shape === 'bar_stool') {
-      width = 45;
-      height = 45;
-    } else {
-      width = 75;
-      height = 75;
-    }
-
-    const newTable: CanvasTable = {
-      id: newId,
-      tableNumber,
-      capacity,
-      shape,
-      x: Math.round(x / 20) * 20,
-      y: Math.round(y / 20) * 20,
-      width,
-      height,
-      rotation,
-    };
-
-    const newLiveState: TableLiveState = {
-      tableId: newId,
-      restaurantId: state.restaurantId || '',
-      status: 'FREE',
-      guestCount: 0,
-      lastStatusChange: new Date().toISOString(),
-    };
-
-    const updatedTables = [...state.tables, newTable];
-    set({
-      tables: updatedTables,
-      tableStates: {
-        ...state.tableStates,
-        [newId]: newLiveState,
-      },
-      selectedTableId: newId,
-      sidebarActiveTab: 'inspector',
-    });
-
-    if (typeof window !== 'undefined' && state.activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${state.activeFloor.id}`,
-        JSON.stringify({ tables: updatedTables, layout: state.activeLayout })
-      );
-    }
-
-    return newId;
-  },
-
-  updateTablePosition: (tableId, x, y) => {
-    const updatedTables = get().tables.map((t) =>
-      t.id === tableId ? { ...t, x: Math.round(x / 20) * 20, y: Math.round(y / 20) * 20 } : t
-    );
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  updateTableRotation: (tableId, deltaAngle) => {
-    const updatedTables = get().tables.map((t) => {
-      if (t.id === tableId) {
-        const nextRotation = (t.rotation + deltaAngle) % 360;
-        return { ...t, rotation: nextRotation < 0 ? nextRotation + 360 : nextRotation };
-      }
-      return t;
-    });
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  setTableExactRotation: (tableId, angle) => {
-    const updatedTables = get().tables.map((t) =>
-      t.id === tableId ? { ...t, rotation: ((angle % 360) + 360) % 360 } : t
-    );
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  updateTableDimensions: (tableId, width, height) => {
-    const snappedW = Math.max(40, Math.min(500, Math.round(width / 10) * 10));
-    const snappedH = Math.max(40, Math.min(500, Math.round(height / 10) * 10));
-
-    const updatedTables = get().tables.map((t) => {
-      if (t.id === tableId) {
-        if (t.shape === 'round') {
-          const uniform = Math.max(snappedW, snappedH);
-          return { ...t, width: uniform, height: uniform };
-        }
-        return { ...t, width: snappedW, height: snappedH };
-      }
-      return t;
-    });
-
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  updateTableShape: (tableId, shape) => {
-    const updatedTables = get().tables.map((t) => {
-      if (t.id === tableId) {
-        let width = t.width;
-        let height = t.height;
-        if (shape === 'round') {
-          const sz = Math.max(width, height);
-          width = sz;
-          height = sz;
-        } else if (shape === 'square') {
-          const sz = Math.min(width, height);
-          width = sz;
-          height = sz;
-        } else if (shape === 'bar_stool') {
-          width = 45;
-          height = 45;
-        }
-        return { ...t, shape, width, height };
-      }
-      return t;
-    });
-
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  updateTableDetails: (tableId, updates) => {
-    const updatedTables = get().tables.map((t) => (t.id === tableId ? { ...t, ...updates } : t));
-    set({ tables: updatedTables });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  duplicateTable: (tableId) => {
-    const state = get();
-    const sourceTable = state.tables.find((t) => t.id === tableId);
-    if (!sourceTable) return null;
-
-    const newId = `tbl-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
-    const nextTableIndex = state.tables.length + 1;
-    const tableNumber = `T-${nextTableIndex < 10 ? '0' + nextTableIndex : nextTableIndex}`;
-
-    const newTable: CanvasTable = {
-      ...sourceTable,
-      id: newId,
-      tableNumber,
-      x: Math.min(1300, sourceTable.x + 40),
-      y: Math.min(750, sourceTable.y + 40),
-    };
-
-    const newLiveState: TableLiveState = {
-      tableId: newId,
-      restaurantId: state.restaurantId || '',
-      status: 'FREE',
-      guestCount: 0,
-      lastStatusChange: new Date().toISOString(),
-    };
-
-    const updatedTables = [...state.tables, newTable];
-    set({
-      tables: updatedTables,
-      tableStates: {
-        ...state.tableStates,
-        [newId]: newLiveState,
-      },
-      selectedTableId: newId,
-      sidebarActiveTab: 'inspector',
-    });
-
-    if (typeof window !== 'undefined' && state.activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${state.activeFloor.id}`,
-        JSON.stringify({ tables: updatedTables, layout: state.activeLayout })
-      );
-    }
-
-    return newId;
-  },
-
-  copySelectedTable: () => {
-    const { selectedTableId, tables } = get();
-    if (!selectedTableId) return;
-    const sourceTable = tables.find((t) => t.id === selectedTableId);
-    if (sourceTable) {
-      set({ clipboardTable: { ...sourceTable } });
-    }
-  },
-
-  pasteTable: (targetPosition) => {
-    const state = get();
-    const clipboard = state.clipboardTable;
-    if (!clipboard) return null;
-
-    const newId = `tbl-${Date.now().toString(36)}-${Math.random().toString(36).substring(2, 6)}`;
-    const nextTableIndex = state.tables.length + 1;
-    const tableNumber = `T-${nextTableIndex < 10 ? '0' + nextTableIndex : nextTableIndex}`;
-
-    // Target coordinates: use mouse position if passed, otherwise +20 offset from original
-    const newX = targetPosition
-      ? Math.max(20, Math.min(1300, Math.round(targetPosition.x / 10) * 10))
-      : Math.min(1300, clipboard.x + 20);
-    const newY = targetPosition
-      ? Math.max(20, Math.min(800, Math.round(targetPosition.y / 10) * 10))
-      : Math.min(800, clipboard.y + 20);
-
-    const newTable: CanvasTable = {
-      ...clipboard,
-      id: newId,
-      tableNumber,
-      x: newX,
-      y: newY,
-    };
-
-    const newLiveState: TableLiveState = {
-      tableId: newId,
-      restaurantId: state.restaurantId || '',
-      status: 'FREE',
-      guestCount: 0,
-      lastStatusChange: new Date().toISOString(),
-    };
-
-    const updatedTables = [...state.tables, newTable];
-    set({
-      tables: updatedTables,
-      tableStates: {
-        ...state.tableStates,
-        [newId]: newLiveState,
-      },
-      selectedTableId: newId,
-      sidebarActiveTab: 'inspector',
-    });
-
-    if (typeof window !== 'undefined' && state.activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${state.activeFloor.id}`,
-        JSON.stringify({ tables: updatedTables, layout: state.activeLayout })
-      );
-    }
-
-    return newId;
-  },
-
-  deleteTable: (tableId) => {
-    const updatedTables = get().tables.filter((t) => t.id !== tableId);
-    const updatedStates = { ...get().tableStates };
-    delete updatedStates[tableId];
-
-    set({
-      tables: updatedTables,
-      tableStates: updatedStates,
-      selectedTableId: null,
-      sidebarActiveTab: 'tables',
-    });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: updatedTables, layout: get().activeLayout })
-      );
-    }
-  },
-
-  // Owner: Add new Wall
-  addNewWall: (start, end) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const newWallId = `wall-${Date.now().toString(36)}`;
-    const newWall: WallSegment = {
-      id: newWallId,
-      start: { x: Math.round(start.x / 20) * 20, y: Math.round(start.y / 20) * 20 },
-      end: { x: Math.round(end.x / 20) * 20, y: Math.round(end.y / 20) * 20 },
-      thickness: 14,
-      isPartition: false,
-    };
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        walls: [...currentLayout.canvasData.walls, newWall],
-      },
-    };
-
-    set({
-      activeLayout: updatedLayout,
-      selectedWallId: newWallId,
-      sidebarActiveTab: 'inspector',
-    });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateWallEndpoints: (wallId, start, end) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        walls: currentLayout.canvasData.walls.map((w) =>
-          w.id === wallId
-            ? {
-                ...w,
-                start: { x: Math.round(start.x / 10) * 10, y: Math.round(start.y / 10) * 10 },
-                end: { x: Math.round(end.x / 10) * 10, y: Math.round(end.y / 10) * 10 },
-              }
-            : w
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateWallDetails: (wallId, updates) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        walls: currentLayout.canvasData.walls.map((w) =>
-          w.id === wallId ? { ...w, ...updates } : w
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  deleteWall: (wallId) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        walls: currentLayout.canvasData.walls.filter((w) => w.id !== wallId),
-      },
-    };
-
-    set({
-      activeLayout: updatedLayout,
-      selectedWallId: null,
-      sidebarActiveTab: 'tables',
-    });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  // Static Elements (Bar, POS, Restroom, Door, Window)
-  addNewStaticElement: (type, label, x = 300, y = 200) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const newElemId = `elem-${Date.now().toString(36)}`;
-    let width = 100;
-    let height = 80;
-    if (type === 'bar') {
-      width = 300;
-      height = 90;
-    } else if (type === 'pos_counter') {
-      width = 100;
-      height = 90;
-    } else if (type === 'restroom') {
-      width = 140;
-      height = 110;
-    } else if (type === 'door') {
-      width = 80;
-      height = 24;
-    } else if (type === 'window') {
-      width = 90;
-      height = 16;
-    } else if (type === 'stage') {
-      width = 240;
-      height = 120;
-    } else if (type === 'entrance') {
-      width = 120;
-      height = 50;
-    }
-
-    const newElement: StaticElement = {
-      id: newElemId,
-      type,
-      x: Math.round(x / 20) * 20,
-      y: Math.round(y / 20) * 20,
-      width,
-      height,
-      rotation: 0,
-      label,
-    };
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: [...currentLayout.canvasData.staticElements, newElement],
-      },
-    };
-
-    set({
-      activeLayout: updatedLayout,
-      selectedElementId: newElemId,
-      sidebarActiveTab: 'inspector',
-    });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateStaticElementPosition: (elementId, x, y) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.map((elem) =>
-          elem.id === elementId
-            ? { ...elem, x: Math.round(x / 10) * 10, y: Math.round(y / 10) * 10 }
-            : elem
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateStaticElementDimensions: (elementId, width, height) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const snappedW = Math.max(30, Math.min(800, Math.round(width / 10) * 10));
-    const snappedH = Math.max(14, Math.min(800, Math.round(height / 10) * 10));
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.map((elem) =>
-          elem.id === elementId ? { ...elem, width: snappedW, height: snappedH } : elem
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateStaticElementRotation: (elementId, deltaAngle) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.map((elem) => {
-          if (elem.id === elementId) {
-            const nextRotation = (elem.rotation + deltaAngle) % 360;
-            return { ...elem, rotation: nextRotation < 0 ? nextRotation + 360 : nextRotation };
-          }
-          return elem;
-        }),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  setStaticElementExactRotation: (elementId, angle) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.map((elem) =>
-          elem.id === elementId ? { ...elem, rotation: ((angle % 360) + 360) % 360 } : elem
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  updateStaticElementDetails: (elementId, updates) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.map((elem) =>
-          elem.id === elementId ? { ...elem, ...updates } : elem
-        ),
-      },
-    };
-
-    set({ activeLayout: updatedLayout });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  deleteStaticElement: (elementId) => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const updatedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        staticElements: currentLayout.canvasData.staticElements.filter((e) => e.id !== elementId),
-      },
-    };
-
-    set({
-      activeLayout: updatedLayout,
-      selectedElementId: null,
-      sidebarActiveTab: 'tables',
-    });
-
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: get().tables, layout: updatedLayout })
-      );
-    }
-  },
-
-  // Text Annotations Operations
-  addNewAnnotation: (x, y, text = 'Nova Oznaka') => {
-    const newId = `ann-${Date.now().toString(36)}`;
-    const newAnn: TextAnnotation = {
-      id: newId,
-      x: Math.round(x / 20) * 20,
-      y: Math.round(y / 20) * 20,
-      text,
-      fontSize: 13,
-      rotation: 0,
-    };
-    const updated = [...get().annotations, newAnn];
-    set({ annotations: updated, selectedAnnotationId: newId, sidebarActiveTab: 'inspector' });
-
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_annotations', JSON.stringify(updated));
-    }
-    return newId;
-  },
-
-  updateAnnotation: (id, updates) => {
-    const updated = get().annotations.map((a) => (a.id === id ? { ...a, ...updates } : a));
-    set({ annotations: updated });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_annotations', JSON.stringify(updated));
-    }
-  },
-
-  deleteAnnotation: (id) => {
-    const updated = get().annotations.filter((a) => a.id !== id);
-    set({ annotations: updated, selectedAnnotationId: null, sidebarActiveTab: 'tables' });
-    if (typeof window !== 'undefined') {
-      localStorage.setItem('restolayout_annotations', JSON.stringify(updated));
-    }
-  },
-
-  // Owner: Clear Entire Canvas to draw from scratch
-  clearEntireCanvas: () => {
-    const currentLayout = get().activeLayout;
-    if (!currentLayout) return;
-
-    const clearedLayout: LayoutPreset = {
-      ...currentLayout,
-      canvasData: {
-        ...currentLayout.canvasData,
-        walls: [
-          { id: 'w-top', start: { x: 40, y: 40 }, end: { x: 1360, y: 40 }, thickness: 16 },
-          { id: 'w-right', start: { x: 1360, y: 40 }, end: { x: 1360, y: 810 }, thickness: 16 },
-          { id: 'w-bottom', start: { x: 1360, y: 810 }, end: { x: 40, y: 810 }, thickness: 16 },
-          { id: 'w-left', start: { x: 40, y: 810 }, end: { x: 40, y: 40 }, thickness: 16 },
-        ],
-        doors: [
-          { id: 'd-main', x: 650, y: 810, width: 80, rotation: 0, swingDirection: 'double' },
-        ],
+      // 2. IMPORTANT REQUIREMENT:
+      // When user clicks "+ Dodaj novi tab", create a completely NEW, EMPTY canvas (object from scratch)
+      const newRoomName = name.trim() || `Prostorija ${state.rooms.length + 1}`;
+      const newRoomId = `room-${Date.now().toString(36)}`;
+      const emptyRoom: FloorRoom = {
+        id: newRoomId,
+        name: newRoomName,
+        canvasWidth: 1400,
+        canvasHeight: 850,
+        walls: [],
+        doors: [],
         staticElements: [],
         zones: [],
-      },
-    };
+        tables: [],
+        annotations: [],
+        dimensions: [],
+        stickyNotes: [],
+        tableStates: {},
+      };
 
-    set({
-      tables: [],
-      tableStates: {},
-      activeOrders: {},
-      activeLayout: clearedLayout,
-      selectedTableId: null,
-      selectedWallId: null,
-      selectedElementId: null,
-      selectedAnnotationId: null,
-      sidebarActiveTab: 'add',
-    });
+      const finalRooms = [...updatedRooms, emptyRoom];
+      const emptyLayout: LayoutPreset = {
+        id: `layout-${newRoomId}`,
+        restaurantId: state.restaurantId || 'rest-001',
+        floorId: 'floor-01',
+        name: newRoomName,
+        isActive: true,
+        calculatedCapacity: 0,
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        canvasData: {
+          version: '2.0.0',
+          gridSize: 20,
+          snapToGrid: true,
+          canvasWidth: 1400,
+          canvasHeight: 850,
+          walls: [],
+          doors: [],
+          staticElements: [],
+          zones: [],
+        },
+      };
 
-    if (typeof window !== 'undefined' && get().activeFloor) {
-      localStorage.setItem(
-        `restolayout_saved_${get().activeFloor?.id}`,
-        JSON.stringify({ tables: [], layout: clearedLayout })
+      set({
+        rooms: finalRooms,
+        activeRoomId: newRoomId,
+        drawingTabs: finalRooms.map((r) => r.name),
+        activeDrawingTab: newRoomName,
+        tables: [],
+        tableStates: {},
+        annotations: [],
+        dimensions: [],
+        stickyNotes: [],
+        activeLayout: emptyLayout,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+      });
+
+      state.addCommandLog(`TAB: Kreirana nova prazna prostorija "${newRoomName}". Platno je spremno od nule.`, 'info');
+    },
+
+    switchRoom: (roomId: string) => {
+      const state = get();
+      if (state.activeRoomId === roomId) return;
+
+      // Save current room
+      const currentRoomIndex = state.rooms.findIndex((r) => r.id === state.activeRoomId);
+      const updatedRooms = [...state.rooms];
+      if (currentRoomIndex !== -1 && state.activeLayout) {
+        updatedRooms[currentRoomIndex] = {
+          ...updatedRooms[currentRoomIndex],
+          walls: state.activeLayout.canvasData.walls || [],
+          doors: state.activeLayout.canvasData.doors || [],
+          staticElements: state.activeLayout.canvasData.staticElements || [],
+          zones: state.activeLayout.canvasData.zones || [],
+          tables: state.tables,
+          annotations: state.annotations,
+          dimensions: state.dimensions,
+          stickyNotes: state.stickyNotes,
+          tableStates: state.tableStates,
+        };
+      }
+
+      const targetRoom = updatedRooms.find((r) => r.id === roomId);
+      if (!targetRoom) return;
+
+      const targetLayout: LayoutPreset = {
+        id: `layout-${targetRoom.id}`,
+        restaurantId: state.restaurantId || 'rest-001',
+        floorId: 'floor-01',
+        name: targetRoom.name,
+        isActive: true,
+        calculatedCapacity: targetRoom.tables.reduce((sum, t) => sum + (t.capacity || 0), 0),
+        createdAt: new Date().toISOString(),
+        updatedAt: new Date().toISOString(),
+        canvasData: {
+          version: '2.0.0',
+          gridSize: 20,
+          snapToGrid: true,
+          canvasWidth: targetRoom.canvasWidth || 1400,
+          canvasHeight: targetRoom.canvasHeight || 850,
+          walls: targetRoom.walls || [],
+          doors: targetRoom.doors || [],
+          staticElements: targetRoom.staticElements || [],
+          zones: targetRoom.zones || [],
+        },
+      };
+
+      set({
+        rooms: updatedRooms,
+        activeRoomId: targetRoom.id,
+        activeDrawingTab: targetRoom.name,
+        activeLayout: targetLayout,
+        tables: targetRoom.tables || [],
+        tableStates: targetRoom.tableStates || {},
+        annotations: targetRoom.annotations || [],
+        dimensions: targetRoom.dimensions || [],
+        stickyNotes: targetRoom.stickyNotes || [],
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+        selectedStickyNoteId: null,
+      });
+
+      state.addCommandLog(`TAB: Učitana prostorija "${targetRoom.name}".`, 'info');
+    },
+
+    deleteRoom: (roomId: string) => {
+      const state = get();
+      if (state.rooms.length <= 1) {
+        state.addCommandLog('GREŠKA: Ne možete obrisati jedinu prostoriju u projektu.', 'error');
+        return;
+      }
+      const filtered = state.rooms.filter((r) => r.id !== roomId);
+      const nextRoom = filtered[0];
+      set({ rooms: filtered, drawingTabs: filtered.map((r) => r.name) });
+      state.switchRoom(nextRoom.id);
+      state.addCommandLog('TAB: Prostorija obrisana.', 'info');
+    },
+
+    renameRoom: (roomId: string, newName: string) => {
+      const state = get();
+      const updated = state.rooms.map((r) => (r.id === roomId ? { ...r, name: newName } : r));
+      set({
+        rooms: updated,
+        drawingTabs: updated.map((r) => r.name),
+        activeDrawingTab: state.activeRoomId === roomId ? newName : state.activeDrawingTab,
+      });
+      state.addCommandLog(`TAB: Prostorija preimenovana u "${newName}".`, 'info');
+    },
+
+    setActiveDrawingTab: (tab: string) => {
+      const state = get();
+      const foundRoom = state.rooms.find((r) => r.name === tab);
+      if (foundRoom) {
+        state.switchRoom(foundRoom.id);
+      } else {
+        set({ activeDrawingTab: tab });
+      }
+    },
+
+    addDrawingTab: (title: string) => {
+      get().addRoom(title);
+    },
+
+    initializeFloor: (restaurantId, floor, layout, tables, initialStates) => {
+      const state = get();
+      const initialStatesMap: Record<string, TableLiveState> = {};
+      initialStates.forEach((st) => {
+        initialStatesMap[st.tableId] = st;
+      });
+
+      tables.forEach((t) => {
+        if (!initialStatesMap[t.id]) {
+          initialStatesMap[t.id] = {
+            tableId: t.id,
+            restaurantId,
+            status: 'FREE',
+            guestCount: 0,
+            lastStatusChange: new Date().toISOString(),
+          };
+        }
+      });
+
+      set({
+        restaurantId,
+        activeFloor: floor,
+        venueName: MOCK_RESTAURANT.name,
+        currency: 'KM',
+      });
+    },
+
+    setVenueInfo: (name, type, currency) => {
+      set({ venueName: name, venueType: type, currency });
+    },
+
+    setIsOnboardingOpen: (open) => set({ isOnboardingOpen: open }),
+    setIsFullscreenCAD: (enabled) => set({ isFullscreenCAD: enabled }),
+
+    setupNewVenue: (name, type, currency, startFromScratch) => {
+      const state = get();
+      state.setVenueInfo(name, type, currency);
+      if (startFromScratch) {
+        state.clearEntireCanvas();
+        set({ isEditorMode: true, activeEditorTool: 'select', isOnboardingOpen: false });
+      } else {
+        set({ isEditorMode: false, isOnboardingOpen: false });
+      }
+    },
+
+    setBlueprintTheme: (theme) => set({ blueprintTheme: theme }),
+    setSidebarActiveTab: (tab) => set({ sidebarActiveTab: tab }),
+
+    setSelectedTable: (tableId) => {
+      set({
+        selectedTableId: tableId,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+        selectedStickyNoteId: null,
+      });
+    },
+
+    setSelectedWall: (wallId) => {
+      set({
+        selectedWallId: wallId,
+        selectedTableId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+        selectedStickyNoteId: null,
+      });
+    },
+
+    setSelectedElement: (elementId) => {
+      set({
+        selectedElementId: elementId,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+        selectedStickyNoteId: null,
+      });
+    },
+
+    setSelectedAnnotation: (id) => {
+      set({
+        selectedAnnotationId: id,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedDimensionId: null,
+        selectedStickyNoteId: null,
+      });
+    },
+
+    setSelectedDimension: (id) => {
+      set({
+        selectedDimensionId: id,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedStickyNoteId: null,
+      });
+    },
+
+    setSelectedStickyNote: (id) => {
+      set({
+        selectedStickyNoteId: id,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        selectedDimensionId: null,
+      });
+    },
+
+    setZoomLevel: (zoom) => set({ zoomLevel: Math.max(0.3, Math.min(3, zoom)) }),
+    setPanOffset: (offset) => set({ panOffset: offset }),
+    setEditorMode: (enabled) => set({ isEditorMode: enabled }),
+
+    // Integration from Editor to Live Operations
+    activateLiveMode: () => {
+      const state = get();
+      state.saveHistorySnapshot();
+
+      // Ensure all tables in current room have live states
+      const updatedStates = { ...state.tableStates };
+      state.tables.forEach((t) => {
+        if (!updatedStates[t.id]) {
+          updatedStates[t.id] = {
+            tableId: t.id,
+            restaurantId: state.restaurantId || 'rest-001',
+            status: 'FREE',
+            guestCount: 0,
+            lastStatusChange: new Date().toISOString(),
+          };
+        }
+      });
+
+      set({
+        isEditorMode: false,
+        activeEditorTool: 'select',
+        cadToolState: 'IDLE_SELECT',
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+        selectedAnnotationId: null,
+        tableStates: updatedStates,
+      });
+
+      state.addCommandLog('LIVE REŽIM: Tlocrt sačuvan i aktiviran! Interaktivni nadzor stolova je uključen.', 'info');
+    },
+
+    activateEditorMode: () => {
+      set({ isEditorMode: true, activeEditorTool: 'select' });
+      get().addCommandLog('EDITOR REŽIM: Alati za dizajn i modifikaciju tlocrta su aktivirani.', 'info');
+    },
+
+    setActiveEditorTool: (tool) => set({ activeEditorTool: tool }),
+    setStatusFilter: (status) => set({ activeFilterStatus: status }),
+    setPendingTableTemplate: (shape, capacity, rotation = 0) =>
+      set({ pendingTableShape: shape, pendingTableCapacity: capacity, pendingTableRotation: rotation }),
+    setPendingTableRotation: (rotation) => set({ pendingTableRotation: rotation }),
+
+    onRemoteStateReceived: (updatedState) => {
+      set((s) => ({
+        tableStates: { ...s.tableStates, [updatedState.tableId]: updatedState },
+      }));
+    },
+
+    updateTableStatusOptimistic: async (tableId, newStatus, metadata, syncCallback) => {
+      const state = get();
+      const prev = state.tableStates[tableId];
+      const next: TableLiveState = {
+        ...(prev || {
+          tableId,
+          restaurantId: state.restaurantId || 'rest-001',
+          guestCount: 0,
+          lastStatusChange: new Date().toISOString(),
+        }),
+        ...metadata,
+        status: newStatus,
+        lastStatusChange: new Date().toISOString(),
+      };
+
+      set((s) => ({
+        tableStates: { ...s.tableStates, [tableId]: next },
+      }));
+
+      if (syncCallback) {
+        try {
+          await syncCallback(next);
+        } catch (e) {
+          console.error(e);
+        }
+      }
+    },
+
+    addOrderForTable: (tableId, order) => {
+      const state = get();
+      const cur = state.activeOrders[tableId] || [];
+      const updated = [...cur, order];
+      const prevTotal = state.tableStates[tableId]?.totalAmountPending || 0;
+      const nextTotal = prevTotal + order.totalAmount;
+
+      const nextState: TableLiveState = {
+        ...(state.tableStates[tableId] || {
+          tableId,
+          restaurantId: state.restaurantId || 'rest-001',
+          lastStatusChange: new Date().toISOString(),
+        }),
+        status: 'OCCUPIED',
+        guestCount: state.tableStates[tableId]?.guestCount || 2,
+        totalAmountPending: nextTotal,
+        posTicketId: `ORD-${Date.now().toString().slice(-4)}`,
+        lastStatusChange: new Date().toISOString(),
+      };
+
+      set({
+        activeOrders: { ...state.activeOrders, [tableId]: updated },
+        tableStates: { ...state.tableStates, [tableId]: nextState },
+      });
+    },
+
+    addOrderItemQuick: (tableId, name, price, category) => {
+      const state = get();
+      const table = state.tables.find((t) => t.id === tableId);
+      const tableNum = table ? table.tableNumber : tableId;
+      const newOrder: TableOrder = {
+        id: `ord-${Date.now().toString(36)}`,
+        tableId,
+        tableNumber: tableNum,
+        items: [
+          {
+            item: {
+              id: `item-${Date.now()}`,
+              name,
+              price,
+              category,
+              description: '',
+              imageUrl: '',
+              isAvailable: true,
+            },
+            quantity: 1,
+          },
+        ],
+        totalAmount: price,
+        status: 'RECEIVED',
+        createdAt: new Date().toISOString(),
+      };
+
+      state.addOrderForTable(tableId, newOrder);
+      state.addCommandLog(`NARUDŽBA: Dodato "${name}" (${price.toFixed(2)} KM) na sto ${tableNum}.`, 'info');
+    },
+
+    settleTableBill: (tableId) => {
+      const state = get();
+      const current = state.tableStates[tableId];
+      if (!current) return;
+
+      const nextState: TableLiveState = {
+        ...current,
+        status: 'FREE',
+        guestCount: 0,
+        totalAmountPending: 0,
+        posTicketId: null,
+        lastStatusChange: new Date().toISOString(),
+      };
+
+      const updatedOrders = { ...state.activeOrders };
+      delete updatedOrders[tableId];
+
+      set({
+        tableStates: { ...state.tableStates, [tableId]: nextState },
+        activeOrders: updatedOrders,
+      });
+
+      state.addCommandLog(`RAČUN: Sto ${tableId} je naplaćen i oslobođen.`, 'info');
+    },
+
+    updateOrderStatus: (tableId, orderId, status) => {
+      const state = get();
+      const list = state.activeOrders[tableId] || [];
+      const updated = list.map((o) => (o.id === orderId ? { ...o, status } : o));
+      set({ activeOrders: { ...state.activeOrders, [tableId]: updated } });
+    },
+
+    addActivityEvent: (event) => {
+      const newEvent: LiveActivityEvent = {
+        ...event,
+        id: `act-${Date.now().toString(36)}`,
+        timestamp: 'Upravo',
+        status: 'PENDING',
+      };
+      set((s) => ({ activityEvents: [newEvent, ...s.activityEvents] }));
+    },
+
+    resolveActivityEvent: (eventId) => {
+      set((s) => ({
+        activityEvents: s.activityEvents.map((e) => (e.id === eventId ? { ...e, status: 'RESOLVED' } : e)),
+      }));
+    },
+
+    clearActivityEvents: () => set({ activityEvents: [] }),
+
+    // Owner Table Operations
+    addNewTable: (x, y, customShape, customCapacity, customRotation) => {
+      const state = get();
+      state.saveHistorySnapshot();
+
+      const shape = customShape || state.pendingTableShape;
+      const capacity = customCapacity !== undefined ? customCapacity : state.pendingTableCapacity;
+      const rotation = customRotation !== undefined ? customRotation : state.pendingTableRotation;
+
+      let width = 80;
+      let height = 80;
+      if (shape === 'round') {
+        width = capacity >= 6 ? 110 : 85;
+        height = width;
+      } else if (shape === 'rect') {
+        width = capacity >= 6 ? 130 : 100;
+        height = 75;
+      } else if (shape === 'square') {
+        width = 70;
+        height = 70;
+      } else if (shape === 'booth') {
+        width = 120;
+        height = 80;
+      } else if (shape === 'bar_stool') {
+        width = 45;
+        height = 45;
+      }
+
+      const tableNumber = `T-${state.tables.length + 1 < 10 ? '0' : ''}${state.tables.length + 1}`;
+      const newTable: CanvasTable = {
+        id: `tbl-${Date.now().toString(36)}`,
+        tableNumber,
+        shape,
+        capacity,
+        x: Math.round(x - width / 2),
+        y: Math.round(y - height / 2),
+        width,
+        height,
+        rotation,
+        radius: shape === 'round' ? width / 2 : undefined,
+      };
+
+      const newTableState: TableLiveState = {
+        tableId: newTable.id,
+        restaurantId: state.restaurantId || 'rest-001',
+        status: 'FREE',
+        guestCount: 0,
+        lastStatusChange: new Date().toISOString(),
+      };
+
+      set({
+        tables: [...state.tables, newTable],
+        tableStates: { ...state.tableStates, [newTable.id]: newTableState },
+        selectedTableId: newTable.id,
+      });
+
+      state.addCommandLog(`TABLE: Dodat sto ${tableNumber} (${shape}, ${capacity}p).`, 'info');
+      return newTable.id;
+    },
+
+    updateTablePosition: (tableId, x, y) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, x, y } : t)),
+      }));
+    },
+
+    updateTableRotation: (tableId, deltaAngle) => {
+      get().saveHistorySnapshot();
+      set((s) => ({
+        tables: s.tables.map((t) =>
+          t.id === tableId ? { ...t, rotation: (t.rotation + deltaAngle + 360) % 360 } : t
+        ),
+      }));
+    },
+
+    setTableExactRotation: (tableId, angle) => {
+      get().saveHistorySnapshot();
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, rotation: (angle + 360) % 360 } : t)),
+      }));
+    },
+
+    updateTableDimensions: (tableId, width, height) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, width, height } : t)),
+      }));
+    },
+
+    updateTableCapacity: (tableId, capacity) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, capacity } : t)),
+      }));
+    },
+
+    updateTableRadius: (tableId, radius) => {
+      const diameter = radius * 2;
+      set((s) => ({
+        tables: s.tables.map((t) =>
+          t.id === tableId ? { ...t, width: diameter, height: diameter, radius } : t
+        ),
+      }));
+    },
+
+    updateTableShape: (tableId, shape) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, shape } : t)),
+      }));
+    },
+
+    updateTableDetails: (tableId, updates) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, ...updates } : t)),
+      }));
+    },
+
+    toggleTableLock: (tableId) => {
+      set((s) => ({
+        tables: s.tables.map((t) => (t.id === tableId ? { ...t, isLocked: !t.isLocked } : t)),
+      }));
+    },
+
+    duplicateTable: (tableId) => {
+      const state = get();
+      const target = state.tables.find((t) => t.id === tableId);
+      if (!target) return null;
+
+      const dupId = state.addNewTable(
+        target.x + 30,
+        target.y + 30,
+        target.shape,
+        target.capacity,
+        target.rotation
       );
-    }
-  },
+      return dupId;
+    },
 
-  // Reset to default demo template
-  resetToDefaultLayout: () => {
-    const state = get();
-    if (typeof window !== 'undefined' && state.activeFloor) {
-      localStorage.removeItem(`restolayout_saved_${state.activeFloor.id}`);
-    }
+    copySelectedTable: () => {
+      const state = get();
+      if (!state.selectedTableId) return;
+      const target = state.tables.find((t) => t.id === state.selectedTableId);
+      if (target) set({ clipboardTable: target });
+    },
 
-    state.initializeFloor(
-      state.restaurantId || 'rest-001',
-      state.activeFloor || (MOCK_LAYOUT_STANDARD as any),
-      MOCK_LAYOUT_STANDARD,
-      MOCK_TABLES,
-      MOCK_TABLE_STATES
-    );
-  },
+    pasteTable: (targetPosition) => {
+      const state = get();
+      if (!state.clipboardTable) return null;
+      const posX = targetPosition ? targetPosition.x : state.clipboardTable.x + 40;
+      const posY = targetPosition ? targetPosition.y : state.clipboardTable.y + 40;
+      return state.addNewTable(posX, posY, state.clipboardTable.shape, state.clipboardTable.capacity, state.clipboardTable.rotation);
+    },
 
-  // AutoCAD State Machine & Navigation Actions
-  setCadToolState: (cadToolState) => {
-    set({ cadToolState });
-    if (cadToolState === 'IDLE_SELECT') {
-      set({ activeEditorTool: 'select' });
-    } else if (cadToolState === 'DRAWING_WALL_ACTIVE') {
-      set({ activeEditorTool: 'draw_wall' });
-    } else if (cadToolState === 'PLACING_TABLE') {
-      set({ activeEditorTool: 'add_table' });
-    }
-  },
+    deleteTable: (tableId) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      set({
+        tables: state.tables.filter((t) => t.id !== tableId),
+        selectedTableId: null,
+      });
+    },
 
-  abortActiveTool: () => {
-    set({
-      cadToolState: 'IDLE_SELECT',
-      activeEditorTool: 'select',
-      selectedTableId: null,
-      selectedWallId: null,
-      selectedElementId: null,
-      selectedAnnotationId: null,
-    });
-    get().addCommandLog('*Cancel*', 'prompt');
-  },
+    // Wall Operations
+    addNewWall: (start, end, isPartition = false) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      const newWall: WallSegment = {
+        id: `w-${Date.now().toString(36)}`,
+        start,
+        end,
+        thickness: isPartition ? 8 : 14,
+        isPartition,
+      };
 
-  // CAD Layers Actions
-  setActiveCadLayerId: (activeCadLayerId) => set({ activeCadLayerId }),
-  toggleLayerLock: (id) =>
-    set((s) => ({
-      cadLayers: s.cadLayers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l)),
-    })),
-  toggleLayerVisibility: (id) =>
-    set((s) => ({
-      cadLayers: s.cadLayers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)),
-    })),
+      const curWalls = state.activeLayout?.canvasData?.walls || [];
+      const updatedLayout: LayoutPreset = {
+        ...(state.activeLayout || MOCK_LAYOUT_STANDARD),
+        canvasData: {
+          ...(state.activeLayout?.canvasData || MOCK_LAYOUT_STANDARD.canvasData),
+          walls: [...curWalls, newWall],
+        },
+      };
 
-  // CAD Toggles & Scale
-  toggleCadSetting: (key) =>
-    set((s) => {
-      const nextToggles = { ...s.cadToggles, [key]: !s.cadToggles[key] };
-      const statusLabel = nextToggles[key] ? '<ON>' : '<OFF>';
-      get().addCommandLog(`${key.toUpperCase()} ${statusLabel}`, 'info');
-      return { cadToggles: nextToggles };
-    }),
-  setCadScale: (cadScale) => {
-    set({ cadScale });
-    get().addCommandLog(`Mjerilo crteža postavljeno na ${cadScale}`, 'info');
-  },
+      set({ activeLayout: updatedLayout, selectedWallId: newWall.id });
+      state.addCommandLog(`WALL: Zid iscrtan (${Math.round(Math.hypot(end.x - start.x, end.y - start.y))}px).`, 'info');
+    },
 
-  // Ribbon & Workspaces
-  setActiveRibbonTab: (activeRibbonTab) => set({ activeRibbonTab }),
-  setCadWorkspace: (cadWorkspace) => {
-    set({ cadWorkspace });
-    if (cadWorkspace === 'Service View') {
-      set({ isEditorMode: false });
-    } else {
-      set({ isEditorMode: true });
-    }
-    get().addCommandLog(`Radni prostor: ${cadWorkspace}`, 'info');
-  },
+    updateWallEndpoints: (wallId, start, end) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const walls = state.activeLayout.canvasData.walls.map((w) =>
+        w.id === wallId ? { ...w, start, end } : w
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, walls },
+        },
+      });
+    },
 
-  // Drawing Tabs
-  setActiveDrawingTab: (activeDrawingTab) => {
-    set({ activeDrawingTab });
-    get().addCommandLog(`Aktiviran crtež: ${activeDrawingTab}`, 'info');
-  },
-  addDrawingTab: (title) => {
-    const nextTabs = [...get().drawingTabs, title];
-    set({ drawingTabs: nextTabs, activeDrawingTab: title });
-    get().addCommandLog(`Kreiran novi tlocrt: ${title}`, 'info');
-  },
+    updateWallThickness: (wallId, thickness) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const walls = state.activeLayout.canvasData.walls.map((w) =>
+        w.id === wallId ? { ...w, thickness } : w
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, walls },
+        },
+      });
+    },
 
-  // Command Line
-  addCommandLog: (text, type = 'info') => {
-    const entry: CommandLogEntry = {
-      id: `cmd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
-      text,
-      type,
-      timestamp: new Date().toLocaleTimeString(),
-    };
-    set((s) => ({
-      commandHistory: [...s.commandHistory.slice(-50), entry],
-    }));
-  },
+    updateWallDetails: (wallId, updates) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const walls = state.activeLayout.canvasData.walls.map((w) =>
+        w.id === wallId ? { ...w, ...updates } : w
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, walls },
+        },
+      });
+    },
 
-  executeCadCommand: (rawCmd) => {
-    const state = get();
-    const cleanCmd = rawCmd.trim().toUpperCase();
-    if (!cleanCmd) return;
+    deleteWall: (wallId) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      if (!state.activeLayout) return;
+      const walls = state.activeLayout.canvasData.walls.filter((w) => w.id !== wallId);
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, walls },
+        },
+        selectedWallId: null,
+      });
+    },
 
-    state.addCommandLog(`Command: ${cleanCmd}`, 'command');
-    set({ lastExecutedCommand: cleanCmd });
+    // Static Elements
+    addNewStaticElement: (type, label, x = 300, y = 300, width = 120, height = 80) => {
+      const state = get();
+      state.saveHistorySnapshot();
 
-    switch (cleanCmd) {
-      case 'W':
-      case 'WALL':
-      case 'LINE':
-      case 'PL':
-      case 'POLYLINE':
-      case 'ZID':
-        state.setActiveEditorTool('draw_wall');
-        set({ cadToolState: 'DRAWING_WALL_ACTIVE' });
-        state.addCommandLog('POLYLINE: Kliknite početnu tačku zida. [Shift] za 90° | [Enter/Esc] za kraj.', 'prompt');
-        break;
+      // Reasonable default dimensions depending on element type
+      let elemW = width;
+      let elemH = height;
+      if (type === 'bar_straight') { elemW = 280; elemH = 80; }
+      else if (type === 'bar_corner') { elemW = 220; elemH = 160; }
+      else if (type === 'pos_counter') { elemW = 75; elemH = 75; }
+      else if (type === 'kitchen_pass') { elemW = 240; elemH = 70; }
+      else if (type === 'drink_showcase') { elemW = 120; elemH = 60; }
+      else if (type === 'storage_room') { elemW = 160; elemH = 120; }
+      else if (type === 'wc_male' || type === 'wc_female' || type === 'wc_accessible') { elemW = 90; elemH = 90; }
+      else if (type === 'entrance_main') { elemW = 140; elemH = 50; }
+      else if (type === 'emergency_exit') { elemW = 100; elemH = 40; }
+      else if (type === 'kids_corner') { elemW = 180; elemH = 140; }
+      else if (type === 'stage') { elemW = 240; elemH = 140; }
+      else if (type === 'billiard_table') { elemW = 200; elemH = 110; }
+      else if (type === 'plant_planter') { elemW = 60; elemH = 60; }
+      else if (type === 'partition_screen') { elemW = 160; elemH = 25; }
+      else if (type === 'tv_display') { elemW = 110; elemH = 20; }
+      else if (type === 'door_single') { elemW = 80; elemH = 80; }
+      else if (type === 'door_double') { elemW = 140; elemH = 80; }
+      else if (type === 'door_sliding') { elemW = 100; elemH = 30; }
+      else if (type === 'door_glass_patio') { elemW = 160; elemH = 35; }
+      else if (type === 'window_standard') { elemW = 90; elemH = 25; }
+      else if (type === 'window_panoramic') { elemW = 180; elemH = 25; }
+      else if (type === 'window_corner') { elemW = 90; elemH = 90; }
 
-      case 'T':
-      case 'TABLE':
-      case 'STOL':
-      case 'STO':
-        state.setActiveEditorTool('add_table');
-        set({ cadToolState: 'PLACING_TABLE' });
-        state.addCommandLog('TABLE: Kliknite na tlocrt gdje želite postaviti sto.', 'prompt');
-        break;
+      const newElement: StaticElement = {
+        id: `elem-${Date.now().toString(36)}`,
+        type,
+        x,
+        y,
+        width: elemW,
+        height: elemH,
+        rotation: 0,
+        label,
+      };
 
-      case 'REC':
-      case 'RECT':
-      case 'RECTANGLE':
-        state.setPendingTableTemplate('rect', 4);
-        state.setActiveEditorTool('add_table');
-        set({ cadToolState: 'PLACING_TABLE' });
-        state.addCommandLog('TABLE (RECT): Postavljanje pravougaonog stola za 4 osobe.', 'prompt');
-        break;
+      const curElements = state.activeLayout?.canvasData?.staticElements || [];
+      const updatedLayout: LayoutPreset = {
+        ...(state.activeLayout || MOCK_LAYOUT_STANDARD),
+        canvasData: {
+          ...(state.activeLayout?.canvasData || MOCK_LAYOUT_STANDARD.canvasData),
+          staticElements: [...curElements, newElement],
+        },
+      };
 
-      case 'C':
-      case 'CIRCLE':
-      case 'ROUND':
-      case 'KRUG':
-        state.setPendingTableTemplate('round', 4);
-        state.setActiveEditorTool('add_table');
-        set({ cadToolState: 'PLACING_TABLE' });
-        state.addCommandLog('TABLE (ROUND): Postavljanje okruglog stola.', 'prompt');
-        break;
+      set({ activeLayout: updatedLayout, selectedElementId: newElement.id });
+      state.addCommandLog(`INSERT: Dodat element "${label}".`, 'info');
+    },
 
-      case 'BOOTH':
-      case 'SEPARE':
-        state.setPendingTableTemplate('booth', 4);
-        state.setActiveEditorTool('add_table');
-        set({ cadToolState: 'PLACING_TABLE' });
-        state.addCommandLog('TABLE (BOOTH): Postavljanje separea.', 'prompt');
-        break;
+    updateStaticElementPosition: (elementId, x, y) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.map((e) =>
+        e.id === elementId ? { ...e, x, y } : e
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+      });
+    },
 
-      case 'BAR':
-      case 'STOOL':
-      case 'SANK':
-        state.setPendingTableTemplate('bar_stool', 1);
-        state.setActiveEditorTool('add_table');
-        set({ cadToolState: 'PLACING_TABLE' });
-        state.addCommandLog('TABLE (BAR STOOL): Postavljanje šank stolice.', 'prompt');
-        break;
+    updateStaticElementDimensions: (elementId, width, height) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.map((e) =>
+        e.id === elementId ? { ...e, width, height } : e
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+      });
+    },
 
-      case 'U':
-      case 'UNDO':
-        state.undo();
-        break;
+    updateStaticElementRotation: (elementId, deltaAngle) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.map((e) =>
+        e.id === elementId ? { ...e, rotation: (e.rotation + deltaAngle + 360) % 360 } : e
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+      });
+    },
 
-      case 'REDO':
-        state.redo();
-        break;
+    setStaticElementExactRotation: (elementId, angle) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.map((e) =>
+        e.id === elementId ? { ...e, rotation: (angle + 360) % 360 } : e
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+      });
+    },
 
-      case 'DEL':
-      case 'DELETE':
-      case 'E':
-      case 'ERASE':
-        if (state.selectedTableId) {
-          state.deleteTable(state.selectedTableId);
-          state.addCommandLog('ERASE: Selektovani sto obrisan.', 'info');
-        } else if (state.selectedWallId) {
-          state.deleteWall(state.selectedWallId);
-          state.addCommandLog('ERASE: Selektovani zid obrisan.', 'info');
-        } else if (state.selectedElementId) {
-          state.deleteStaticElement(state.selectedElementId);
-          state.addCommandLog('ERASE: Selektovani element obrisan.', 'info');
-        } else {
-          state.addCommandLog('ERASE: Nema selektovanog objekta za brisanje.', 'error');
+    updateStaticElementDetails: (elementId, updates) => {
+      const state = get();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.map((e) =>
+        e.id === elementId ? { ...e, ...updates } : e
+      );
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+      });
+    },
+
+    deleteStaticElement: (elementId) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      if (!state.activeLayout) return;
+      const staticElements = state.activeLayout.canvasData.staticElements.filter((e) => e.id !== elementId);
+      set({
+        activeLayout: {
+          ...state.activeLayout,
+          canvasData: { ...state.activeLayout.canvasData, staticElements },
+        },
+        selectedElementId: null,
+      });
+    },
+
+    // Annotations
+    addNewAnnotation: (x, y, text = 'OZNAKA', fontSize = 13) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      const newAnn: TextAnnotation = {
+        id: `ann-${Date.now().toString(36)}`,
+        x,
+        y,
+        text,
+        fontSize,
+        rotation: 0,
+      };
+      set({ annotations: [...state.annotations, newAnn], selectedAnnotationId: newAnn.id });
+      state.addCommandLog(`ANNOTATE: Dodata oznaka "${text}".`, 'info');
+      return newAnn.id;
+    },
+
+    updateAnnotation: (id, updates) => {
+      set((s) => ({
+        annotations: s.annotations.map((a) => (a.id === id ? { ...a, ...updates } : a)),
+      }));
+    },
+
+    deleteAnnotation: (id) => {
+      set((s) => ({
+        annotations: s.annotations.filter((a) => a.id !== id),
+        selectedAnnotationId: null,
+      }));
+    },
+
+    // Dimensions
+    addNewDimension: (start, end, valueCm, label) => {
+      const state = get();
+      state.saveHistorySnapshot();
+      const computedCm = valueCm || Math.round(Math.hypot(end.x - start.x, end.y - start.y) * 1.5);
+      const computedLabel = label || `${(computedCm / 100).toFixed(2)} m`;
+      const newDim: DimensionLine = {
+        id: `dim-${Date.now().toString(36)}`,
+        start,
+        end,
+        valueCm: computedCm,
+        label: computedLabel,
+      };
+      set({ dimensions: [...state.dimensions, newDim], selectedDimensionId: newDim.id });
+      state.addCommandLog(`ANNOTATE: Dodata kotna linija ${computedLabel}.`, 'info');
+      return newDim.id;
+    },
+
+    updateDimension: (id, updates) => {
+      set((s) => ({
+        dimensions: s.dimensions.map((d) => (d.id === id ? { ...d, ...updates } : d)),
+      }));
+    },
+
+    deleteDimension: (id) => {
+      set((s) => ({
+        dimensions: s.dimensions.filter((d) => d.id !== id),
+        selectedDimensionId: null,
+      }));
+    },
+
+    // Sticky Notes
+    addNewStickyNote: (x, y, text, color = 'yellow') => {
+      const state = get();
+      state.saveHistorySnapshot();
+      const newNote: StickyNote = {
+        id: `sn-${Date.now().toString(36)}`,
+        x,
+        y,
+        width: 140,
+        height: 80,
+        text,
+        color,
+      };
+      set({ stickyNotes: [...state.stickyNotes, newNote], selectedStickyNoteId: newNote.id });
+      state.addCommandLog(`ANNOTATE: Dodata bilješka.`, 'info');
+      return newNote.id;
+    },
+
+    updateStickyNote: (id, updates) => {
+      set((s) => ({
+        stickyNotes: s.stickyNotes.map((n) => (n.id === id ? { ...n, ...updates } : n)),
+      }));
+    },
+
+    deleteStickyNote: (id) => {
+      set((s) => ({
+        stickyNotes: s.stickyNotes.filter((n) => n.id !== id),
+        selectedStickyNoteId: null,
+      }));
+    },
+
+    // Canvas Clear & Reset
+    clearEntireCanvas: () => {
+      const state = get();
+      state.saveHistorySnapshot();
+      const emptyLayout: LayoutPreset = {
+        ...(state.activeLayout || MOCK_LAYOUT_STANDARD),
+        canvasData: {
+          ...(state.activeLayout?.canvasData || MOCK_LAYOUT_STANDARD.canvasData),
+          walls: [],
+          doors: [],
+          staticElements: [],
+          zones: [],
+        },
+      };
+      set({
+        tables: [],
+        tableStates: {},
+        annotations: [],
+        dimensions: [],
+        stickyNotes: [],
+        activeLayout: emptyLayout,
+        selectedTableId: null,
+        selectedWallId: null,
+        selectedElementId: null,
+      });
+      state.addCommandLog('CLEAR: Platno očišćeno.', 'info');
+    },
+
+    resetToDefaultLayout: () => {
+      const initialRooms = createInitialRooms();
+      const main = initialRooms[0];
+      set({
+        rooms: initialRooms,
+        activeRoomId: main.id,
+        drawingTabs: initialRooms.map((r) => r.name),
+        activeDrawingTab: main.name,
+        tables: main.tables,
+        tableStates: main.tableStates,
+        annotations: main.annotations,
+        dimensions: main.dimensions,
+        stickyNotes: main.stickyNotes,
+        activeLayout: MOCK_LAYOUT_STANDARD,
+      });
+      get().addCommandLog('RESET: Vraćeno na početni restoranski šablon.', 'info');
+    },
+
+    // Import / Export System
+    exportLayoutToJson: () => {
+      const state = get();
+      // Ensure active room is up to date in rooms array
+      const currentRoomIndex = state.rooms.findIndex((r) => r.id === state.activeRoomId);
+      const updatedRooms = [...state.rooms];
+      if (currentRoomIndex !== -1 && state.activeLayout) {
+        updatedRooms[currentRoomIndex] = {
+          ...updatedRooms[currentRoomIndex],
+          walls: state.activeLayout.canvasData.walls || [],
+          doors: state.activeLayout.canvasData.doors || [],
+          staticElements: state.activeLayout.canvasData.staticElements || [],
+          zones: state.activeLayout.canvasData.zones || [],
+          tables: state.tables,
+          annotations: state.annotations,
+          dimensions: state.dimensions,
+          stickyNotes: state.stickyNotes,
+          tableStates: state.tableStates,
+        };
+      }
+
+      const projectData = {
+        app: 'RestoPlan Architect Studio',
+        version: '2.4.0',
+        exportedAt: new Date().toISOString(),
+        venueName: state.venueName,
+        venueType: state.venueType,
+        currency: state.currency,
+        activeRoomId: state.activeRoomId,
+        rooms: updatedRooms,
+      };
+
+      const jsonString = JSON.stringify(projectData, null, 2);
+
+      // Trigger file download
+      if (typeof window !== 'undefined') {
+        try {
+          const blob = new Blob([jsonString], { type: 'application/json' });
+          const url = URL.createObjectURL(blob);
+          const link = document.createElement('a');
+          const safeName = (state.venueName || 'restoran').toLowerCase().replace(/[^a-z0-9]/g, '_');
+          link.href = url;
+          link.download = `${safeName}_floorplan_${Date.now()}.json`;
+          document.body.appendChild(link);
+          link.click();
+          document.body.removeChild(link);
+          URL.revokeObjectURL(url);
+
+          // Save to LocalStorage as well
+          localStorage.setItem('restoplan_last_export', jsonString);
+        } catch (e) {
+          console.error('Download error:', e);
         }
-        break;
+      }
 
-      case 'CP':
-      case 'COPY':
-        if (state.selectedTableId) {
-          state.copySelectedTable();
-          state.addCommandLog('COPY: Sto kopiran u međuspremnik.', 'info');
-        } else {
-          state.addCommandLog('COPY: Nema selektovanog stola za kopiranje.', 'error');
+      state.addCommandLog('EXPORT: Tlocrt restorana uspešno eksportovan u JSON datoteku.', 'info');
+      return jsonString;
+    },
+
+    importLayoutFromJson: (jsonStr: string) => {
+      const state = get();
+      try {
+        const parsed = JSON.parse(jsonStr);
+        if (!parsed.rooms || !Array.isArray(parsed.rooms) || parsed.rooms.length === 0) {
+          state.addCommandLog('GREŠKA: Neispravna struktura JSON datoteke tlocrta.', 'error');
+          return false;
         }
-        break;
 
-      case 'PASTE':
-      case 'V':
-        state.pasteTable();
-        state.addCommandLog('PASTE: Sto postavljen na platno (+20px offset).', 'info');
-        break;
+        const rooms: FloorRoom[] = parsed.rooms;
+        const targetRoom = rooms.find((r) => r.id === parsed.activeRoomId) || rooms[0];
 
-      case 'RO':
-      case 'ROTATE':
-        if (state.selectedTableId) {
-          state.updateTableRotation(state.selectedTableId, 45);
-          state.addCommandLog('ROTATE: Sto rotiran za +45°.', 'info');
-        } else {
-          state.addCommandLog('ROTATE: Selektujte objekat za rotaciju.', 'error');
+        const targetLayout: LayoutPreset = {
+          id: `layout-${targetRoom.id}`,
+          restaurantId: state.restaurantId || 'rest-001',
+          floorId: 'floor-01',
+          name: targetRoom.name,
+          isActive: true,
+          calculatedCapacity: targetRoom.tables.reduce((sum, t) => sum + (t.capacity || 0), 0),
+          createdAt: new Date().toISOString(),
+          updatedAt: new Date().toISOString(),
+          canvasData: {
+            version: '2.0.0',
+            gridSize: 20,
+            snapToGrid: true,
+            canvasWidth: targetRoom.canvasWidth || 1400,
+            canvasHeight: targetRoom.canvasHeight || 850,
+            walls: targetRoom.walls || [],
+            doors: targetRoom.doors || [],
+            staticElements: targetRoom.staticElements || [],
+            zones: targetRoom.zones || [],
+          },
+        };
+
+        set({
+          rooms,
+          activeRoomId: targetRoom.id,
+          drawingTabs: rooms.map((r) => r.name),
+          activeDrawingTab: targetRoom.name,
+          activeLayout: targetLayout,
+          tables: targetRoom.tables || [],
+          tableStates: targetRoom.tableStates || {},
+          annotations: targetRoom.annotations || [],
+          dimensions: targetRoom.dimensions || [],
+          stickyNotes: targetRoom.stickyNotes || [],
+          venueName: parsed.venueName || state.venueName,
+          currency: parsed.currency || state.currency,
+          selectedTableId: null,
+          selectedWallId: null,
+          selectedElementId: null,
+        });
+
+        state.addCommandLog(`IMPORT: Uspešno uvezen projekat sa ${rooms.length} prostorija!`, 'info');
+        return true;
+      } catch (err) {
+        state.addCommandLog('GREŠKA: Nije moguće pročitati JSON datoteku.', 'error');
+        return false;
+      }
+    },
+
+    saveToLocalStorage: (name) => {
+      const state = get();
+      const key = name ? `restoplan_project_${name}` : 'restoplan_saved_project';
+      const projectData = {
+        app: 'RestoPlan Architect Studio',
+        savedAt: new Date().toISOString(),
+        venueName: state.venueName,
+        currency: state.currency,
+        activeRoomId: state.activeRoomId,
+        rooms: state.rooms,
+      };
+      if (typeof window !== 'undefined') {
+        localStorage.setItem(key, JSON.stringify(projectData));
+      }
+      state.addCommandLog(`SAVE: Projekat sačuvan u LocalStorage (${key}).`, 'info');
+    },
+
+    loadFromLocalStorage: (name) => {
+      const state = get();
+      const key = name ? `restoplan_project_${name}` : 'restoplan_saved_project';
+      if (typeof window !== 'undefined') {
+        const raw = localStorage.getItem(key);
+        if (raw) {
+          return state.importLayoutFromJson(raw);
         }
-        break;
+      }
+      state.addCommandLog(`LOAD: Nema sačuvanog projekta pod nazivom ${key}.`, 'error');
+      return false;
+    },
 
-      case 'GRID':
-        state.toggleCadSetting('grid');
-        break;
+    // Studio Navigation State Machine
+    cadToolState: 'IDLE_SELECT',
+    setCadToolState: (cadToolState) => set({ cadToolState }),
+    abortActiveTool: () => {
+      set({
+        cadToolState: 'IDLE_SELECT',
+        activeEditorTool: 'select',
+      });
+      get().addCommandLog('*Cancel*', 'prompt');
+    },
 
-      case 'ORTHO':
-        state.toggleCadSetting('ortho');
-        break;
+    // Studio Layers
+    cadLayers: DEFAULT_CAD_LAYERS,
+    activeCadLayerId: 'walls',
+    setActiveCadLayerId: (id) => set({ activeCadLayerId: id }),
+    toggleLayerLock: (id) => {
+      set((s) => ({
+        cadLayers: s.cadLayers.map((l) => (l.id === id ? { ...l, locked: !l.locked } : l)),
+      }));
+    },
+    toggleLayerVisibility: (id) => {
+      set((s) => ({
+        cadLayers: s.cadLayers.map((l) => (l.id === id ? { ...l, visible: !l.visible } : l)),
+      }));
+    },
 
-      case 'OSNAP':
-        state.toggleCadSetting('osnap');
-        break;
+    // Studio Toggles
+    cadToggles: DEFAULT_CAD_TOGGLES,
+    toggleCadSetting: (key) => {
+      set((s) => ({
+        cadToggles: { ...s.cadToggles, [key]: !s.cadToggles[key] },
+      }));
+    },
+    cadScale: '1:50',
+    setCadScale: (scale) => set({ cadScale: scale }),
 
-      case 'SNAP':
-        state.toggleCadSetting('snap');
-        break;
+    // Ribbon Tabs
+    activeRibbonTab: 'Home',
+    setActiveRibbonTab: (activeRibbonTab) => set({ activeRibbonTab }),
+    cadWorkspace: 'Restaurant Layout',
+    setCadWorkspace: (cadWorkspace) => set({ cadWorkspace }),
 
-      case 'ESC':
-      case 'CANCEL':
-        state.abortActiveTool();
-        break;
+    // Command Window
+    commandHistory: DEFAULT_COMMAND_LOGS,
+    lastExecutedCommand: 'POLYLINE',
+    addCommandLog: (text, type = 'info') => {
+      const entry: CommandLogEntry = {
+        id: `cmd-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 5)}`,
+        text,
+        type,
+        timestamp: new Date().toLocaleTimeString(),
+      };
+      set((s) => ({
+        commandHistory: [...s.commandHistory.slice(-50), entry],
+      }));
+    },
 
-      case 'CLEAR':
-        set({ commandHistory: [] });
-        break;
+    executeCadCommand: (rawCmd) => {
+      const state = get();
+      const cleanCmd = rawCmd.trim().toUpperCase();
+      if (!cleanCmd) return;
 
-      case 'HELP':
-      case '?':
-        state.addCommandLog(
-          'Dostupne komande: W/LINE (Zid), T (Sto), REC, C, BOOTH, BAR, U (Undo), REDO, DEL (Briši), CP (Kopiraj), PASTE, RO (Rotiraj), GRID, ORTHO, OSNAP, ESC',
-          'info'
-        );
-        break;
+      state.addCommandLog(`Komanda: ${cleanCmd}`, 'command');
+      set({ lastExecutedCommand: cleanCmd });
 
-      default:
-        state.addCommandLog(`Nepoznata naredba "${cleanCmd}". Unesite HELP za listu prečaca.`, 'error');
-    }
-  },
+      switch (cleanCmd) {
+        case 'W':
+        case 'WALL':
+        case 'LINE':
+        case 'ZID':
+          set({ activeEditorTool: 'draw_wall', cadToolState: 'DRAWING_WALL_ACTIVE' });
+          state.addCommandLog('POLYLINE: Kliknite početnu tačku zida.', 'prompt');
+          break;
+        case 'T':
+        case 'TABLE':
+        case 'STO':
+          set({ activeEditorTool: 'add_table', cadToolState: 'PLACING_TABLE' });
+          state.addCommandLog('TABLE: Kliknite na platno da postavite sto.', 'prompt');
+          break;
+        case 'LIVE':
+          state.activateLiveMode();
+          break;
+        case 'EDIT':
+          state.activateEditorMode();
+          break;
+        case 'EXP':
+        case 'EXPORT':
+        case 'SAVE':
+          state.exportLayoutToJson();
+          break;
+        case 'RESET':
+          state.resetToDefaultLayout();
+          break;
+        case 'ESC':
+        case 'CANCEL':
+          state.abortActiveTool();
+          break;
+        default:
+          state.addCommandLog(`Nepoznata komanda: "${cleanCmd}". Pokušajte: W, T, LIVE, EDIT, EXPORT, ESC.`, 'error');
+          break;
+      }
+    },
 
-  // Undo / Redo Stacks
-  saveHistorySnapshot: () => {
-    const { tables, activeLayout, annotations, undoStack } = get();
-    const snapshot: CadHistorySnapshot = {
-      tables: JSON.parse(JSON.stringify(tables)),
-      walls: JSON.parse(JSON.stringify(activeLayout?.canvasData?.walls || [])),
-      staticElements: JSON.parse(JSON.stringify(activeLayout?.canvasData?.staticElements || [])),
-      annotations: JSON.parse(JSON.stringify(annotations || [])),
-    };
-    set({
-      undoStack: [...undoStack.slice(-30), snapshot],
-      redoStack: [],
-    });
-  },
+    // Undo / Redo
+    undoStack: [],
+    redoStack: [],
+    saveHistorySnapshot: () => {
+      const state = get();
+      const snapshot: LayoutHistorySnapshot = {
+        tables: [...state.tables],
+        walls: state.activeLayout ? [...state.activeLayout.canvasData.walls] : [],
+        staticElements: state.activeLayout ? [...state.activeLayout.canvasData.staticElements] : [],
+        annotations: [...state.annotations],
+        dimensions: [...state.dimensions],
+        stickyNotes: [...state.stickyNotes],
+      };
+      set((s) => ({
+        undoStack: [...s.undoStack.slice(-25), snapshot],
+        redoStack: [],
+      }));
+    },
 
-  undo: () => {
-    const { undoStack, redoStack, tables, activeLayout, annotations } = get();
-    if (undoStack.length === 0) {
-      get().addCommandLog('Undo: Nema prethodnih stanja za vraćanje.', 'info');
-      return;
-    }
-    const currentSnapshot: CadHistorySnapshot = {
-      tables: JSON.parse(JSON.stringify(tables)),
-      walls: JSON.parse(JSON.stringify(activeLayout?.canvasData?.walls || [])),
-      staticElements: JSON.parse(JSON.stringify(activeLayout?.canvasData?.staticElements || [])),
-      annotations: JSON.parse(JSON.stringify(annotations || [])),
-    };
-    const previous = undoStack[undoStack.length - 1];
-    const newUndoStack = undoStack.slice(0, -1);
+    undo: () => {
+      const state = get();
+      if (state.undoStack.length === 0) return;
+      const lastSnap = state.undoStack[state.undoStack.length - 1];
+      const newUndoStack = state.undoStack.slice(0, -1);
 
-    set({
-      undoStack: newUndoStack,
-      redoStack: [currentSnapshot, ...redoStack],
-      tables: previous.tables,
-      activeLayout: activeLayout
-        ? {
-            ...activeLayout,
-            canvasData: {
-              ...activeLayout.canvasData,
-              walls: previous.walls,
-              staticElements: previous.staticElements,
-            },
-          }
-        : activeLayout,
-      annotations: previous.annotations,
-    });
-    get().addCommandLog('UNDO: Vraćena prethodna geometrija.', 'info');
-  },
+      const currentSnap: LayoutHistorySnapshot = {
+        tables: [...state.tables],
+        walls: state.activeLayout ? [...state.activeLayout.canvasData.walls] : [],
+        staticElements: state.activeLayout ? [...state.activeLayout.canvasData.staticElements] : [],
+        annotations: [...state.annotations],
+        dimensions: [...state.dimensions],
+        stickyNotes: [...state.stickyNotes],
+      };
 
-  redo: () => {
-    const { undoStack, redoStack, tables, activeLayout, annotations } = get();
-    if (redoStack.length === 0) {
-      get().addCommandLog('Redo: Nema radnji za ponavljanje.', 'info');
-      return;
-    }
-    const currentSnapshot: CadHistorySnapshot = {
-      tables: JSON.parse(JSON.stringify(tables)),
-      walls: JSON.parse(JSON.stringify(activeLayout?.canvasData?.walls || [])),
-      staticElements: JSON.parse(JSON.stringify(activeLayout?.canvasData?.staticElements || [])),
-      annotations: JSON.parse(JSON.stringify(annotations || [])),
-    };
-    const next = redoStack[0];
-    const newRedoStack = redoStack.slice(1);
+      set({
+        undoStack: newUndoStack,
+        redoStack: [...state.redoStack, currentSnap],
+        tables: lastSnap.tables,
+        annotations: lastSnap.annotations,
+        dimensions: lastSnap.dimensions || [],
+        stickyNotes: lastSnap.stickyNotes || [],
+        activeLayout: state.activeLayout
+          ? {
+              ...state.activeLayout,
+              canvasData: {
+                ...state.activeLayout.canvasData,
+                walls: lastSnap.walls,
+                staticElements: lastSnap.staticElements,
+              },
+            }
+          : null,
+      });
 
-    set({
-      undoStack: [...undoStack, currentSnapshot],
-      redoStack: newRedoStack,
-      tables: next.tables,
-      activeLayout: activeLayout
-        ? {
-            ...activeLayout,
-            canvasData: {
-              ...activeLayout.canvasData,
-              walls: next.walls,
-              staticElements: next.staticElements,
-            },
-          }
-        : activeLayout,
-      annotations: next.annotations,
-    });
-    get().addCommandLog('REDO: Ponovljena geometrija.', 'info');
-  },
-}));
+      state.addCommandLog('UNDO: Vraćeno prethodno stanje.', 'info');
+    },
+
+    redo: () => {
+      const state = get();
+      if (state.redoStack.length === 0) return;
+      const nextSnap = state.redoStack[state.redoStack.length - 1];
+      const newRedoStack = state.redoStack.slice(0, -1);
+
+      const currentSnap: LayoutHistorySnapshot = {
+        tables: [...state.tables],
+        walls: state.activeLayout ? [...state.activeLayout.canvasData.walls] : [],
+        staticElements: state.activeLayout ? [...state.activeLayout.canvasData.staticElements] : [],
+        annotations: [...state.annotations],
+        dimensions: [...state.dimensions],
+        stickyNotes: [...state.stickyNotes],
+      };
+
+      set({
+        redoStack: newRedoStack,
+        undoStack: [...state.undoStack, currentSnap],
+        tables: nextSnap.tables,
+        annotations: nextSnap.annotations,
+        dimensions: nextSnap.dimensions || [],
+        stickyNotes: nextSnap.stickyNotes || [],
+        activeLayout: state.activeLayout
+          ? {
+              ...state.activeLayout,
+              canvasData: {
+                ...state.activeLayout.canvasData,
+                walls: nextSnap.walls,
+                staticElements: nextSnap.staticElements,
+              },
+            }
+          : null,
+      });
+
+      state.addCommandLog('REDO: Ponovljena akcija.', 'info');
+    },
+  };
+});

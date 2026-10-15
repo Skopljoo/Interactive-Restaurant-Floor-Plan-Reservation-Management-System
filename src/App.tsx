@@ -8,10 +8,11 @@ import {
   MOCK_TABLE_STATES,
 } from './data/mock-floorplan';
 import { InteractiveFloorCanvas } from './components/canvas/InteractiveFloorCanvas';
-import { CadTitleBar } from './components/cad/CadTitleBar';
-import { CadRibbonBar } from './components/cad/CadRibbonBar';
-import { CadStatusBar } from './components/cad/CadStatusBar';
-import { CadPropertiesPanel } from './components/cad/CadPropertiesPanel';
+import { StudioTitleBar } from './components/studio/StudioTitleBar';
+import { StudioRibbonBar } from './components/studio/StudioRibbonBar';
+import { StudioStatusBar } from './components/studio/StudioStatusBar';
+import { StudioPropertiesPanel } from './components/studio/StudioPropertiesPanel';
+import { StudioAnalyticsModal } from './components/studio/StudioAnalyticsModal';
 import { TableStatusModal } from './components/staff/TableStatusModal';
 import { GuestTableExperience } from './components/guest/GuestTableExperience';
 import { VenueSetupModal } from './components/onboarding/VenueSetupModal';
@@ -30,11 +31,13 @@ export default function App() {
     isEditorMode,
     isOnboardingOpen,
     setIsOnboardingOpen,
-    executeCadCommand,
+    blueprintTheme,
+    addCommandLog,
   } = useFloorPlanStore();
 
   const [cursorPos, setCursorPos] = useState({ x: 0, y: 0, z: 0 });
   const [isStaffModalOpen, setIsStaffModalOpen] = useState(false);
+  const [isAnalyticsOpen, setIsAnalyticsOpen] = useState(false);
   const [selectedQrTable, setSelectedQrTable] = useState<CanvasTable | null>(null);
   const [guestSimulatorTable, setGuestSimulatorTable] = useState<CanvasTable | null>(null);
 
@@ -48,7 +51,6 @@ export default function App() {
       MOCK_TABLE_STATES
     );
 
-    // If first time visiting, prompt onboarding
     if (typeof window !== 'undefined') {
       const hasOnboarded = localStorage.getItem('restolayout_has_onboarded');
       if (!hasOnboarded) {
@@ -58,7 +60,7 @@ export default function App() {
     }
   }, [initializeFloor, setIsOnboardingOpen]);
 
-  // Global F11 key shortcut for authentic CAD fullscreen toggling
+  // Global F11 key shortcut for authentic fullscreen toggling
   useEffect(() => {
     const handleGlobalKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'F11') {
@@ -99,11 +101,58 @@ export default function App() {
     }
   };
 
+  // Export Canvas to PNG
+  const handleExportPng = () => {
+    const svgElem = document.getElementById('resto-floor-canvas-svg') as SVGSVGElement | null;
+    if (!svgElem) return;
+
+    try {
+      const serializer = new XMLSerializer();
+      let source = serializer.serializeToString(svgElem);
+
+      if (!source.match(/^<svg[^>]+xmlns="http\:\/\/www\.w3\.org\/2000\/svg"/)) {
+        source = source.replace(/^<svg/, '<svg xmlns="http://www.w3.org/2000/svg"');
+      }
+
+      const svgBlob = new Blob([source], { type: 'image/svg+xml;charset=utf-8' });
+      const url = URL.createObjectURL(svgBlob);
+      const img = new Image();
+
+      img.onload = () => {
+        const canvas = document.createElement('canvas');
+        canvas.width = svgElem.clientWidth || 1400;
+        canvas.height = svgElem.clientHeight || 850;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          ctx.fillStyle = blueprintTheme === 'blueprint' ? '#071933' : blueprintTheme === 'black-white' ? '#ffffff' : '#141417';
+          ctx.fillRect(0, 0, canvas.width, canvas.height);
+          ctx.drawImage(img, 0, 0);
+
+          const pngUrl = canvas.toDataURL('image/png');
+          const downloadLink = document.createElement('a');
+          const safeName = (venueName || 'restoran').toLowerCase().replace(/[^a-z0-9]/g, '_');
+          downloadLink.href = pngUrl;
+          downloadLink.download = `${safeName}_plan.png`;
+          document.body.appendChild(downloadLink);
+          downloadLink.click();
+          document.body.removeChild(downloadLink);
+          addCommandLog('EXPORT: Tlocrt uspješno izvezen u PNG sliku.', 'info');
+        }
+        URL.revokeObjectURL(url);
+      };
+
+      img.src = url;
+    } catch (err) {
+      console.error('PNG export error:', err);
+    }
+  };
+
   return (
-    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#181818] text-[#cccccc] font-sans select-none antialiased">
-      {/* 1. AutoCAD Title Bar & Quick Access Toolbar (Highest bar) */}
-      <CadTitleBar
+    <div className="h-screen w-screen overflow-hidden flex flex-col bg-[#141417] text-[#cccccc] font-sans select-none antialiased">
+      {/* 1. Plan Editor Studio Title Bar (Brand, Multi-Room Tabs, Theme Switcher, Live Switch) */}
+      <StudioTitleBar
         onOpenVenueSetup={() => setIsOnboardingOpen(true)}
+        onOpenAnalytics={() => setIsAnalyticsOpen(true)}
         onOpenGuestSimulator={() => {
           if (tables.length > 0) {
             const table = tables.find((t) => t.id === selectedTableId) || tables[0];
@@ -112,8 +161,8 @@ export default function App() {
         }}
       />
 
-      {/* 2. AutoCAD Modular Ribbon Bar (Home, Insert, Annotate, QR & Tables, etc.) */}
-      <CadRibbonBar
+      {/* 2. Ribbon Toolbar (Home, Insert, Annotate, Parametric, View, Manage, Import/Export, Live) */}
+      <StudioRibbonBar
         onOpenQrModal={() => {
           const t = tables.find((item) => item.id === selectedTableId) || tables[0];
           if (t) setSelectedQrTable(t);
@@ -125,28 +174,30 @@ export default function App() {
           }
         }}
         onOpenStaffMonitor={() => setIsStaffModalOpen(true)}
+        onOpenAnalytics={() => setIsAnalyticsOpen(true)}
+        onExportPng={handleExportPng}
       />
 
-      {/* 3. Main Center Workspace: AutoCAD Drawing Area + CAD Properties Panel */}
+      {/* 3. Main Center Workspace: Drawing Area Canvas + Properties Palette */}
       <div className="flex-1 flex overflow-hidden relative">
-        {/* Drawing Area (Canvas, UCS Icon, ViewCube, OSNAP, Floating Command Line) */}
-        <div className="flex-1 h-full relative overflow-hidden bg-[#181818]">
+        {/* Drawing Area (Canvas, Floor Plan Navigator, Studio Console) */}
+        <div className="flex-1 h-full relative overflow-hidden bg-[#141417]">
           <InteractiveFloorCanvas
             onTableClick={handleTableClick}
             onCursorMove={(pos) => setCursorPos({ x: pos.x, y: pos.y, z: 0 })}
           />
         </div>
 
-        {/* Right CAD Properties Palette (General, Geometry, Capacity, QR Data, Status) */}
-        <CadPropertiesPanel onOpenQrModal={(table) => setSelectedQrTable(table)} />
+        {/* Right Properties Palette (General, Parametric, Capacity, QR, Live Status) */}
+        <StudioPropertiesPanel onOpenQrModal={(table) => setSelectedQrTable(table)} />
       </div>
 
-      {/* 4. AutoCAD Status Bar (Coordinates X/Y/Z, Grid F7, Snap F9, Ortho F8, OSNAP F3, Scale) */}
-      <CadStatusBar cursorPos={cursorPos} />
+      {/* 4. Studio Status Bar (Coordinates X/Y, Grid, Snap, Active Room, Scale) */}
+      <StudioStatusBar cursorPos={cursorPos} />
 
       {/* ================= MODALS & OVERLAYS ================= */}
 
-      {/* Staff Status Modal (Detailed orders, bill, call waiter) */}
+      {/* Staff Status Modal (Detailed orders, live timer, bill, quick add menu items) */}
       <TableStatusModal
         isOpen={isStaffModalOpen}
         onClose={() => setIsStaffModalOpen(false)}
@@ -157,6 +208,13 @@ export default function App() {
         }}
       />
 
+      {/* Analytics & Statistics Modal (Req 7 & 8) */}
+      <StudioAnalyticsModal
+        isOpen={isAnalyticsOpen}
+        onClose={() => setIsAnalyticsOpen(false)}
+        initialTableId={selectedTableId}
+      />
+
       {/* Guest QR Code Preview & Print Modal */}
       <GuestQrModal
         table={selectedQrTable}
@@ -165,7 +223,7 @@ export default function App() {
         onLaunchSimulator={(table) => setGuestSimulatorTable(table)}
       />
 
-      {/* Venue Setup & Onboarding Modal (Owner launch / new venue) */}
+      {/* Venue Setup & Onboarding Modal */}
       <VenueSetupModal
         isOpen={isOnboardingOpen}
         onClose={() => setIsOnboardingOpen(false)}

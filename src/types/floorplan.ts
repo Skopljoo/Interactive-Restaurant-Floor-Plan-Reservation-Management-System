@@ -1,6 +1,6 @@
 /**
  * RestoLayout & Live Floor Management System - Core Type Definitions
- * Covers Floor Canvas Engine, Realtime States, Security, and RBAC
+ * Professional Layout Builder & Plan Editor Engine
  */
 
 export type UserRole = 'SUPERADMIN' | 'MANAGER' | 'WAITER' | 'HOST';
@@ -12,10 +12,38 @@ export type TableShape = 'round' | 'square' | 'rect' | 'booth' | 'bar_stool' | '
 export type ReservationStatus = 'PENDING' | 'CONFIRMED' | 'SEATED' | 'COMPLETED' | 'CANCELLED' | 'NO_SHOW';
 
 export type StaticElementType = 
+  // Sanitarije i Ulazi
+  | 'wc_male'
+  | 'wc_female'
+  | 'wc_accessible'
+  | 'entrance_main'
+  | 'emergency_exit'
+  // Šank i Kuhinja
+  | 'bar_straight'
+  | 'bar_corner'
+  | 'pos_counter'
+  | 'kitchen_pass'
+  | 'drink_showcase'
+  | 'storage_room'
+  // Dekoracija i Ugostiteljstvo
+  | 'kids_corner'
+  | 'stage'
+  | 'billiard_table'
+  | 'plant_planter'
+  | 'partition_screen'
+  | 'tv_display'
+  // Vrata & Prozori
+  | 'door_single'
+
+  | 'door_double'
+  | 'door_sliding'
+  | 'door_glass_patio'
+  | 'window_standard'
+  | 'window_panoramic'
+  | 'window_corner'
+  // Legacy / compatibility aliases
   | 'bar' 
-  | 'pos_counter' 
   | 'restroom' 
-  | 'stage' 
   | 'stairs' 
   | 'pillar' 
   | 'plant' 
@@ -30,6 +58,26 @@ export interface TextAnnotation {
   text: string;
   fontSize: number;
   rotation?: number;
+  color?: string;
+}
+
+export interface DimensionLine {
+  id: string;
+  start: Point2D;
+  end: Point2D;
+  valueCm: number;
+  label?: string;
+  color?: string;
+}
+
+export interface StickyNote {
+  id: string;
+  x: number;
+  y: number;
+  width: number;
+  height: number;
+  text: string;
+  color: 'yellow' | 'blue' | 'green' | 'pink';
 }
 
 export interface LiveActivityEvent {
@@ -55,6 +103,7 @@ export interface WallSegment {
   end: Point2D;
   thickness: number; // e.g. 10px or 15px
   isPartition?: boolean; // True for glass/low partition, false for structural wall
+  isLocked?: boolean;
 }
 
 export interface DoorOpening {
@@ -77,6 +126,7 @@ export interface StaticElement {
   rotation: number;
   label: string;
   icon?: string;
+  isLocked?: boolean;
 }
 
 export interface ZoneArea {
@@ -99,14 +149,32 @@ export interface CanvasTable {
   width: number;
   height: number;
   rotation: number;
+  radius?: number; // Prečnik/radijus za okrugle stolove
   zoneId?: string;
+  isLocked?: boolean;
   mergedIntoId?: string | null;
   mergedChildrenIds?: string[];
   metadata?: Record<string, unknown>;
 }
 
+export interface FloorRoom {
+  id: string;
+  name: string;
+  canvasWidth: number;
+  canvasHeight: number;
+  walls: WallSegment[];
+  doors: DoorOpening[];
+  staticElements: StaticElement[];
+  zones: ZoneArea[];
+  tables: CanvasTable[];
+  annotations: TextAnnotation[];
+  dimensions: DimensionLine[];
+  stickyNotes: StickyNote[];
+  tableStates: Record<string, TableLiveState>;
+}
+
 /**
- * Persisted Canvas Architecture Document inside PostgreSQL `layouts.canvas_data`
+ * Persisted Architecture Document inside PostgreSQL `layouts.canvas_data`
  */
 export interface LayoutCanvasData {
   version: string;
@@ -120,6 +188,8 @@ export interface LayoutCanvasData {
   zones: ZoneArea[];
   tables?: CanvasTable[];
   annotations?: TextAnnotation[];
+  dimensions?: DimensionLine[];
+  stickyNotes?: StickyNote[];
 }
 
 export interface Restaurant {
@@ -168,6 +238,7 @@ export interface TableLiveState {
   totalAmountPending?: number;
   notes?: string | null;
   lastStatusChange: string;
+  seatedAt?: string;
 }
 
 export interface LiveTableComposite extends CanvasTable {
@@ -215,21 +286,28 @@ export interface VerifiedGuestSession {
   };
 }
 
-// AutoCAD Professional Floor Plan Editor Types
-export type CadToolState = 
+// Professional Layout Builder Tool States
+export type StudioToolState = 
   | 'IDLE_SELECT' 
   | 'DRAWING_WALL_ACTIVE' 
   | 'PLACING_TABLE' 
   | 'PLACING_ELEMENT' 
+  | 'PLACING_DIMENSION'
   | 'PANNING';
 
-export interface CadLayer {
+// Compatibility alias
+export type CadToolState = StudioToolState;
+
+export interface StudioLayer {
   id: string;
   name: string;
   color: string;
   locked: boolean;
   visible: boolean;
 }
+
+// Compatibility alias
+export type CadLayer = StudioLayer;
 
 export interface CommandLogEntry {
   id: string;
@@ -238,7 +316,7 @@ export interface CommandLogEntry {
   timestamp?: string;
 }
 
-export interface CadViewportToggles {
+export interface StudioViewportToggles {
   grid: boolean;
   snap: boolean;
   ortho: boolean;
@@ -247,9 +325,45 @@ export interface CadViewportToggles {
   dynamicInput: boolean;
 }
 
-export interface CadHistorySnapshot {
+// Compatibility alias
+export type CadViewportToggles = StudioViewportToggles;
+
+export interface LayoutHistorySnapshot {
   tables: CanvasTable[];
   walls: WallSegment[];
   staticElements: StaticElement[];
   annotations: TextAnnotation[];
+  dimensions?: DimensionLine[];
+  stickyNotes?: StickyNote[];
+}
+
+// Compatibility alias
+export type CadHistorySnapshot = LayoutHistorySnapshot;
+
+// Analytics & Statistics Types
+export interface TableAnalytics {
+  tableId: string;
+  tableNumber: string;
+  roomName: string;
+  totalGuests: number;
+  occupancyRatePercent: number;
+  turnoverRate: number; // smjena gostiju dnevno
+  totalRevenue: number;
+  averageCheck: number;
+  topItem: string;
+  topItemCategory: string;
+  hourlyOccupancy: number[]; // 10h to 23h
+}
+
+export interface RestaurantAnalytics {
+  totalRevenue: number;
+  averageCheckSize: number;
+  averageSeatingDurationMinutes: number;
+  overallCapacityUtilizationPercent: number;
+  totalGuestsServed: number;
+  hourlyUtilization: { hour: string; percentage: number }[];
+  weeklyUtilization: { day: string; percentage: number }[];
+  topSellingItems: { name: string; category: string; count: number; revenue: number }[];
+  sectorProfitability: { roomName: string; revenue: number; percentage: number; tableCount: number }[];
+  tablesAnalytics: TableAnalytics[];
 }

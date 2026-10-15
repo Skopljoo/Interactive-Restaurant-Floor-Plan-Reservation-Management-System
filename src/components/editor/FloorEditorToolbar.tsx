@@ -75,14 +75,14 @@ export const FloorEditorToolbar: React.FC = () => {
         </div>
 
         <div className="flex items-center gap-2 flex-wrap">
-          {/* Fullscreen CAD Toggle Button */}
+          {/* Fullscreen Studio Toggle Button */}
           <button
             type="button"
             onClick={() => setIsFullscreenCAD(true)}
             className="px-3 py-1.5 text-xs bg-sky-600 hover:bg-sky-500 text-white rounded-lg transition font-mono font-bold flex items-center gap-1.5 shadow-md shadow-sky-600/30"
-            title="Otvori tlocrt u punom ekranu kao AutoCAD"
+            title="Otvori tlocrt u punom ekranu (Architect Studio)"
           >
-            <Maximize2 className="w-3.5 h-3.5" /> Fullscreen CAD
+            <Maximize2 className="w-3.5 h-3.5" /> Fullscreen Studio
           </button>
 
           {/* Blueprint Theme Switcher */}
